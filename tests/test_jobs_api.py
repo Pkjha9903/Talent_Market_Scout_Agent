@@ -135,6 +135,39 @@ class JobsAPITests(unittest.TestCase):
         fake_tool.invoke.assert_called_once_with(args)
         self.assertEqual(postings[0].id, "a1")
 
+    def test_tool_call_uses_llm_generated_broadened_plan_arguments(self):
+        model = MagicMock()
+        model.bind_tools.return_value = model
+        model.invoke.return_value = AIMessage(
+            content="",
+            tool_calls=[{
+                "name": "search_adzuna_jobs",
+                "args": {"title": "Engineer", "location": "Texas", "country": "us"},
+                "id": "call-broadened",
+                "type": "tool_call",
+            }],
+        )
+        fake_tool = MagicMock()
+        fake_tool.name = "search_adzuna_jobs"
+        fake_tool.invoke.return_value = []
+        expected = {
+            "title": "Backend Engineer",
+            "location": "Austin, Texas",
+            "country": "us",
+            "max_days_old": 60,
+            "title_variants": ["Back End Engineer", "Backend Developer"],
+            "target_count": 12,
+        }
+        with patch("tools.jobs_api.search_adzuna_jobs", fake_tool):
+            result = run_tool_calls(
+                model,
+                "Broaden and search with the new plan",
+                target_count=12,
+                argument_overrides=expected,
+            )
+        self.assertEqual(result, [])
+        fake_tool.invoke.assert_called_once_with(expected)
+
     def test_tool_schema_rejects_missing_required_search_fields(self):
         with self.assertRaises(ValidationError):
             JobsSearchInput.model_validate({"title": "Engineer"})

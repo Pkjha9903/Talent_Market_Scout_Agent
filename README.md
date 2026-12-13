@@ -5,7 +5,7 @@ A Streamlit application that turns a hiring request into an evidence-based talen
 ## Architecture
 
 ```text
-Streamlit form
+Streamlit chat-style UI with structured request and answer forms
     -> LangGraph StateGraph (MemorySaver, thread_id)
        -> intake_request -> validate_request
           -> clarify_request [interrupt / resume] -> plan_search
@@ -27,9 +27,9 @@ MemorySaver is process-local memory. A process restart clears pending sessions; 
 
 ### Tool calling and external data
 
-`search_adzuna_jobs` is a LangChain `@tool` with a Pydantic argument schema. The low-cost Gemini model can emit a structured tool call; validated `title`, `location`, `country`, date, salary, and page arguments are passed to the Adzuna client. When model tool selection is unavailable, the graph submits its already-validated search plan directly. Adzuna credentials and Gemini credentials are read from environment variables. The API client uses the documented `GET /v1/api/jobs/{country}/search/{page}` endpoint, caps pages/results/concurrency, retries transient failures with exponential backoff, and logs request status without logging credentials.
+`search_adzuna_jobs` is a LangChain `@tool` with a Pydantic argument schema. The low-cost Gemini model can emit a structured tool call; validated `title`, `location`, `country`, date, salary, and page arguments are passed to the Adzuna client. When a search is insufficient, the low-cost model proposes alternative titles and a broader date window; the graph then asks it to call the jobs tool again with that updated plan. If it does not issue a valid tool call, the graph invokes the same tool with its validated plan as a bounded fallback. Adzuna credentials and Gemini credentials are read from environment variables. The API client uses the documented `GET /v1/api/jobs/{country}/search/{page}` endpoint, caps pages/results/concurrency, retries transient failures with exponential backoff, and logs request status without logging credentials.
 
-The graph's maximum two search-broadening retries are separate from HTTP retry attempts and pagination. Search results are normalized, deduplicated, and relevance-filtered after each attempt. API errors are recorded and do not generate synthetic job records.
+The graph's maximum two search-broadening retries are separate from HTTP retry attempts and pagination. Search results are normalized, deduplicated, and relevance-filtered after each attempt. If the LLM proposal fails, a deterministic title-variation fallback is used and recorded in run notes. API errors are recorded and do not generate synthetic job records.
 
 ### Analysis and report
 
@@ -87,7 +87,7 @@ Optional model and bounded-work settings can be adjusted in `.env`:
 streamlit run app.py
 ```
 
-Open the local URL printed by Streamlit. Fill the request form and submit. If clarification appears, answer the displayed questions; the app resumes the same thread. Completed runs show market sections and provide JSON/Markdown downloads.
+Open the local URL printed by Streamlit. Enter the hiring request in the assistant's structured form. Requests, clarifying questions, answers, and completion messages appear as a chat transcript. If clarification appears, answer the displayed questions; the app resumes the same thread. Completed runs show market sections and provide JSON/Markdown downloads. Start a new conversation to run another request.
 
 ### Backend logs
 

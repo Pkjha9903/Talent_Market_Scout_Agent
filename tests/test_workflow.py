@@ -1,10 +1,11 @@
 import unittest
 import json
+from unittest.mock import MagicMock, patch
 
 from langgraph.types import Command
 
-from graph.workflow import build_graph, new_request_state
-from models import HiringRequest, JobPosting
+from graph.workflow import broaden_search, build_graph, fetch_jobs, new_request_state
+from models import HiringRequest, JobPosting, RetryCounter, SearchPlan
 from services.market_analyzer import PostingSkills, SkillBatchResponse
 
 
@@ -13,6 +14,62 @@ def fixture_extractor(batch):
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_broadening_uses_llm_proposal_and_widens_date_range(self):
+        state = new_request_state(HiringRequest(role="Backend Engineer", location="Bangalore"))
+        state["search_plan"] = SearchPlan(
+            titles=["Backend Engineer"], country="in", where="Bangalore",
+            max_days_old=30, target_count=25, query="Backend Engineer",
+        )
+
+        class FakeStructuredLLM:
+            prompt = ""
+
+            def with_structured_output(self, schema):
+                self.schema = schema
+                return self
+
+            def invoke(self, prompt):
+                self.prompt = prompt
+                return {
+                    "title_variants": ["Back End Engineer", "Backend Software Developer"],
+                    "max_days_old": 75,
+                    "rationale": "Include common equivalent job titles.",
+                }
+
+        llm = FakeStructuredLLM()
+        result = broaden_search(state, broadening_llm=llm)
+        self.assertEqual(result["search_plan"].query_or, "Back End Engineer | Backend Software Developer")
+        self.assertEqual(result["search_plan"].max_days_old, 75)
+        self.assertEqual(result["retry_counter"].search_broaden, 1)
+        self.assertEqual(result["retry_counter"].llm_calls, 1)
+        self.assertIn("too few relevant", llm.prompt)
+
+    def test_broadened_fetch_uses_tool_runner_then_fallback_tool_if_needed(self):
+        state = new_request_state(HiringRequest(role="Backend Engineer", location="Bangalore"))
+        state["search_plan"] = SearchPlan(
+            titles=["Backend Engineer"], country="in", where="Bangalore",
+            max_days_old=60, target_count=25, query="Backend Engineer",
+            query_or="Back End Engineer | Backend Software Developer",
+        )
+        state["retry_counter"] = RetryCounter(search_broaden=1)
+        posting = JobPosting(
+            id="broadened-1", title="Backend Engineer", location="Bangalore", country="in"
+        )
+        fake_tool = MagicMock()
+        fake_tool.invoke.return_value = [posting.model_dump(mode="json")]
+        with patch("graph.workflow.run_tool_calls", return_value=[]) as tool_runner, patch(
+            "graph.workflow.search_adzuna_jobs", fake_tool,
+        ):
+            result = fetch_jobs(state, job_search_llm=object())
+
+        self.assertIn("broadening retry 1/2", tool_runner.call_args.args[1].lower())
+        self.assertEqual(
+            tool_runner.call_args.kwargs["argument_overrides"]["title_variants"],
+            ["Back End Engineer", "Backend Software Developer"],
+        )
+        fake_tool.invoke.assert_called_once()
+        self.assertEqual(len(result["job_postings"]), 1)
+
     def test_scenario_a_data_analyst_bangalore_completes_without_clarification(self):
         def sample_jobs(plan):
             return [JobPosting(

@@ -370,6 +370,7 @@ def run_tool_calls(
     required: bool = True,
     target_count: int | None = None,
     event_callback: Callable[[dict[str, str]], None] | None = None,
+    argument_overrides: dict[str, Any] | None = None,
 ) -> list[JobPosting]:
     """Let the model choose whether to call the jobs tool, then execute calls.
 
@@ -401,10 +402,17 @@ def run_tool_calls(
         if call.get("name") != search_adzuna_jobs.name:
             continue
         args = call.get("args") or {}
+        model_args = dict(args)
+        if argument_overrides:
+            args.update(argument_overrides)
         if event_callback:
             event_callback({
                 "stage": "Gemini tool call",
-                "message": json.dumps({"tool": call.get("name"), "arguments": args}, ensure_ascii=False),
+                "message": json.dumps({
+                    "tool": call.get("name"),
+                    "model_arguments": model_args,
+                    "arguments_passed_to_tool": args,
+                }, ensure_ascii=False),
             })
         if not all(str(args.get(key, "")).strip() for key in ("title", "location", "country")):
             logger.warning("Skipping jobs tool call with missing required arguments")

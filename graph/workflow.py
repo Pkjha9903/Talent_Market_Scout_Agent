@@ -12,6 +12,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from graph.state import TalentScoutState, initial_state
 from models import (
@@ -24,13 +25,31 @@ from models import (
     RunNotes,
     SearchPlan,
 )
-from tools.jobs_api import fetch_job_postings, run_tool_calls
+from tools.jobs_api import fetch_job_postings, run_tool_calls, search_adzuna_jobs
 from services.job_processor import process_postings, title_variations
 from services.market_analyzer import analyze_market as calculate_market_analysis
 from services.report_generation import create_market_brief, render_report_markdown, report_json as serialize_report
 
 MIN_POSTINGS = 15
 MAX_BROADEN_RETRIES = 2
+
+
+class BroadeningProposal(BaseModel):
+    """LLM proposal for a bounded, semantically broader search."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title_variants: list[str] = Field(min_length=1, max_length=5)
+    max_days_old: int = Field(ge=1, le=90)
+    rationale: str = Field(min_length=1, max_length=240)
+
+    @field_validator("title_variants")
+    @classmethod
+    def clean_variants(cls, values: list[str]) -> list[str]:
+        cleaned = list(dict.fromkeys(value.strip() for value in values if value.strip()))
+        if not cleaned:
+            raise ValueError("at least one non-empty title variant is required")
+        return cleaned
 
 
 def intake_request(state: TalentScoutState) -> dict[str, Any]:
@@ -180,20 +199,44 @@ def fetch_jobs(
         "Adzuna request",
         f"title={plan.query}; location={plan.where}; country={plan.country}; target={remaining_count}; date_limit_days={plan.max_days_old}; title_variants={plan.query_or or 'none'}",
     )]
-    if job_search_llm is not None and state["retry_counter"].search_broaden == 0:
+    if job_search_llm is not None:
+        retry_number = state["retry_counter"].search_broaden
+        broadened = retry_number > 0
         prompt = (
-            "Find relevant job postings using the available search_adzuna_jobs tool. "
-            "Call it only when the supplied title, location, and country are sufficient. "
-            f"Title: {plan.query}; Location: {plan.where}; Country: {plan.country}. "
-            f"Posted in the last {plan.max_days_old} days. "
-            f"Return up to {remaining_count} additional relevant postings. "
-            f"For a broadened search, include these optional title variants: {plan.query_or or 'none'}."
+            "Search for relevant job postings using the available search_adzuna_jobs tool. "
+            "Call the tool once with the supplied search arguments; keep the location and country unchanged. "
+            f"Original role: {state['role']}; Location: {plan.where}; Country: {plan.country}. "
+            f"Search title: {plan.query}; additional title variants: {plan.query_or or 'none'}. "
+            f"Include postings from the last {plan.max_days_old} days and request at most {remaining_count} additional relevant postings. "
+            + (f"This is broadening retry {retry_number}/{state.get('search_max_retries', MAX_BROADEN_RETRIES)}; use the broadened variants and date window. " if broadened else "")
         )
         try:
+            llm_events: list[dict[str, str]] = []
+            variants = [item.strip() for item in (plan.query_or or "").split("|") if item.strip()]
             fetched = run_tool_calls(
                 job_search_llm, prompt, target_count=remaining_count,
-                event_callback=events.append,
+                event_callback=llm_events.append,
+                argument_overrides={
+                    "title": plan.query,
+                    "location": plan.where,
+                    "country": plan.country,
+                    "max_days_old": plan.max_days_old,
+                    "title_variants": variants,
+                    "target_count": remaining_count,
+                },
             )
+            events.extend(llm_events)
+            if broadened and not any(event.get("stage") == "Adzuna tool response" for event in llm_events):
+                events.append(_event("Tool fallback", "Gemini did not execute a valid tool call; invoking the same Adzuna tool with the validated broadened plan."))
+                raw_results = search_adzuna_jobs.invoke({
+                    "title": plan.query,
+                    "location": plan.where,
+                    "country": plan.country,
+                    "max_days_old": plan.max_days_old,
+                    "title_variants": variants,
+                    "target_count": remaining_count,
+                })
+                fetched = [JobPosting.model_validate(item) for item in raw_results]
         except Exception as exc:
             fetched = []
             errors.append(RunError(stage="fetch_jobs", message=f"Adzuna tool call failed ({type(exc).__name__})."))
@@ -218,8 +261,12 @@ def fetch_jobs(
         country=plan.country,
         max_postings=max_postings,
     )
+    retry_counter = state["retry_counter"].model_copy(update={
+        "llm_calls": state["retry_counter"].llm_calls + (1 if job_search_llm is not None else 0),
+    })
     return {
         "job_postings": processed,
+        "retry_counter": retry_counter,
         "fetched_postings_count": state.get("fetched_postings_count", 0) + len(fetched),
         "search_history": [*history, signature],
         "broaden_pending": False,
@@ -246,20 +293,83 @@ def check_postings(state: TalentScoutState) -> dict[str, Any]:
     }
 
 
-def broaden_search(state: TalentScoutState) -> dict[str, Any]:
-    """Widen title keywords and date range for the next distinct search."""
+def broaden_search(
+    state: TalentScoutState,
+    *,
+    broadening_llm: Any = None,
+) -> dict[str, Any]:
+    """Ask the LLM for broader title variants, with bounded deterministic fallback."""
     retry_number = state["retry_counter"].search_broaden + 1
-    variants = title_variations(state["role"])
-    plan = state["search_plan"].model_copy(update={
-        "query_or": " ".join(variants) if variants else state["search_plan"].query,
-        "max_days_old": min(30 * (retry_number + 1), 90),
+    current_plan = state["search_plan"]
+    previous_variants = [item.strip() for item in (current_plan.query_or or "").split("|") if item.strip()]
+    minimum_days = min(max(current_plan.max_days_old + 1, 30 * (retry_number + 1)), 90)
+    rationale = ""
+    errors: list[RunError] = []
+
+    if broadening_llm is not None:
+        prompt = (
+            "Broaden this job search because the current query returned too few relevant, unique postings. "
+            "Suggest up to five concise alternative job-title phrases that still match the same role, "
+            "including common synonyms and title variants. Do not change the location or country. "
+            f"Role: {state['role']}; location: {current_plan.where}; country: {current_plan.country}. "
+            f"Original title query: {current_plan.query}. Previously tried variants: {previous_variants or 'none'}. "
+            f"Search recency must expand to at least {minimum_days} days and no more than 90 days. "
+            "Return only the requested structured proposal, including a brief rationale."
+        )
+        try:
+            structured = broadening_llm.with_structured_output(BroadeningProposal)
+            raw_proposal = structured.invoke(prompt)
+            proposal = raw_proposal if isinstance(raw_proposal, BroadeningProposal) else BroadeningProposal.model_validate(raw_proposal)
+            candidates = [
+                item for item in proposal.title_variants
+                if item.casefold() != current_plan.query.casefold()
+            ]
+            if not candidates:
+                raise ValueError("LLM proposal contained no alternative title variants")
+            variants = list(dict.fromkeys([*previous_variants, *candidates]))[:5]
+            max_days_old = max(minimum_days, min(90, proposal.max_days_old))
+            rationale = proposal.rationale
+        except Exception as exc:
+            variants = _fallback_broadening_variants(state["role"], previous_variants)
+            max_days_old = minimum_days
+            rationale = f"LLM broadening proposal failed ({type(exc).__name__}); deterministic fallback used."
+            errors.append(RunError(
+                stage="broaden_search",
+                message=rationale,
+                recoverable=True,
+            ))
+    else:
+        variants = _fallback_broadening_variants(state["role"], previous_variants)
+        max_days_old = minimum_days
+        rationale = "No broadening LLM supplied; deterministic title variants used."
+
+    plan = current_plan.model_copy(update={
+        "query_or": " | ".join(variants) if variants else current_plan.query,
+        "max_days_old": max_days_old,
     })
     counter = state["retry_counter"].model_copy(update={"search_broaden": retry_number})
-    return {
+    if broadening_llm is not None:
+        counter = counter.model_copy(update={"llm_calls": counter.llm_calls + 1})
+    result: dict[str, Any] = {
         "search_plan": plan,
         "retry_counter": counter,
-        "backend_logs": [_event("Search broadening", f"Broadening attempt {retry_number}/{state.get('search_max_retries', MAX_BROADEN_RETRIES)}; title_variants={plan.query_or}; recency_days={plan.max_days_old}")],
+        "backend_logs": [_event(
+            "LLM search broadening" if broadening_llm is not None and not errors else "Search broadening",
+            f"Attempt {retry_number}/{state.get('search_max_retries', MAX_BROADEN_RETRIES)}; title_variants={plan.query_or}; recency_days={plan.max_days_old}; rationale={rationale}",
+        )],
     }
+    if errors:
+        result["errors"] = errors
+    return result
+
+
+def _fallback_broadening_variants(role: str, previous: list[str]) -> list[str]:
+    prior = {item.casefold() for item in previous}
+    prior.add(role.casefold())
+    variants = [item for item in title_variations(role) if item.casefold() not in prior]
+    if not variants:
+        variants = previous or [role]
+    return list(dict.fromkeys(variants))[:5]
 
 
 def analyze_market(
@@ -297,8 +407,8 @@ def analyze_market(
         errors=[error.message for error in state.get("errors", [])] + metrics["errors"],
         adzuna_requests=state["retry_counter"].adzuna_requests,
         adzuna_retries=state["retry_counter"].adzuna_retries,
-        llm_calls=metrics["llm_calls"],
-        llm_retries=metrics["llm_retries"],
+        llm_calls=state["retry_counter"].llm_calls + metrics["llm_calls"],
+        llm_retries=state["retry_counter"].llm_retries + metrics["llm_retries"],
         batch_count=metrics["batch_count"],
         skill_analysis_complete=metrics["skill_analysis_complete"],
         limits_reached=limits,
@@ -387,6 +497,7 @@ def build_graph(
     *,
     checkpointer: MemorySaver | None = None,
     job_search_llm: Any = None,
+    broadening_llm: Any = None,
     jobs_fetcher: Callable[..., list[JobPosting]] | None = None,
     skill_llm: Any = None,
     skill_extractor: Callable[..., Any] | None = None,
@@ -399,16 +510,24 @@ def build_graph(
     builder.add_node("clarify_request", clarify_request)
     builder.add_node("plan_search", plan_search)
     def fetch_node(state: TalentScoutState) -> dict[str, Any]:
-        llm = job_search_llm
+        llm = job_search_llm or broadening_llm
         if llm is None and jobs_fetcher is None:
             from llm_pick import get_low_level_llm
 
             llm = get_low_level_llm()
         return fetch_jobs(state, job_search_llm=llm, jobs_fetcher=jobs_fetcher)
 
+    def broaden_node(state: TalentScoutState) -> dict[str, Any]:
+        llm = broadening_llm or job_search_llm
+        if llm is None and jobs_fetcher is None:
+            from llm_pick import get_low_level_llm
+
+            llm = get_low_level_llm()
+        return broaden_search(state, broadening_llm=llm)
+
     builder.add_node("fetch_jobs", fetch_node)
     builder.add_node("check_postings", check_postings)
-    builder.add_node("broaden_search", broaden_search)
+    builder.add_node("broaden_search", broaden_node)
     def analyze_node(state: TalentScoutState) -> dict[str, Any]:
         llm = skill_llm if skill_llm is not None else narrative_llm
         if llm is None and skill_extractor is None:
