@@ -1,0 +1,353 @@
+{
+  "sample_metadata": {
+    "scenario": "clear_data_analyst_bangalore",
+    "generated_at_utc": "2026-12-13T08:50:43.867430+00:00",
+    "posting_source": "Adzuna Jobs API; one page maximum per run",
+    "real_postings_collected": 50,
+    "llm_skill_extraction": "configured Gemini model with deterministic fallback on failure",
+    "synthetic_fixture": false,
+    "questions_asked": [],
+    "clarification_answers": []
+  },
+  "final_report": {
+    "summary": "This scan covers Data Analyst opportunities in Bangalore. Commonly requested capabilities include Reporting, Analytics, Artificial Intelligence. Salary disclosures are present, but pay comparisons are separated by currency and period.",
+    "insights": [
+      {
+        "finding": "Collected 50 relevant unique job postings for Data Analyst in Bangalore.",
+        "confidence": "High",
+        "posting_count": 50,
+        "justification": "Supported by at least 20 postings. Count is computed after normalization, deduplication, and relevance filtering.",
+        "posting_ids": [
+          "5969568911",
+          "5983734064",
+          "5989783492",
+          "5987239980",
+          "5972370915",
+          "5982300432",
+          "5964774530",
+          "6000805227",
+          "6002220974",
+          "6001461608",
+          "6002218969",
+          "5972408749",
+          "5979238099",
+          "5995666089",
+          "6000804540",
+          "5996767200",
+          "5987233012",
+          "5988869393",
+          "5996252513",
+          "5997996462",
+          "5991319463",
+          "5986177203",
+          "5970531286",
+          "5994548741",
+          "5973111570",
+          "5990723811",
+          "5987462482",
+          "5964494066",
+          "5983333533",
+          "6000814523",
+          "6000805333",
+          "5975254354",
+          "5964782207",
+          "5988869388",
+          "5993508417",
+          "6001429083",
+          "5967974292",
+          "5996926719",
+          "5993596793",
+          "5972595057",
+          "5970562569",
+          "5987835937",
+          "5986479610",
+          "5989786317",
+          "5993356835",
+          "5996255177",
+          "5988271203",
+          "5984919007",
+          "5985833675",
+          "5965395340"
+        ]
+      },
+      {
+        "finding": "36 dated postings fall within the last 14 days.",
+        "confidence": "High",
+        "posting_count": 36,
+        "justification": "Supported by at least 20 postings. Recent activity uses parseable posting dates and a rolling window.",
+        "posting_ids": [
+          "5982300432",
+          "5983333533",
+          "5983734064",
+          "5984919007",
+          "5985833675",
+          "5986177203",
+          "5986479610",
+          "5987233012",
+          "5987239980",
+          "5987462482",
+          "5987835937",
+          "5988271203",
+          "5988869388",
+          "5988869393",
+          "5989783492",
+          "5989786317",
+          "5990723811",
+          "5991319463",
+          "5993356835",
+          "5993508417",
+          "5993596793",
+          "5994548741",
+          "5995666089",
+          "5996252513",
+          "5996255177",
+          "5996767200",
+          "5996926719",
+          "5997996462",
+          "6000804540",
+          "6000805227",
+          "6000805333",
+          "6000814523",
+          "6001429083",
+          "6001461608",
+          "6002218969",
+          "6002220974"
+        ]
+      },
+      {
+        "finding": "16 postings were published in 2026-11.",
+        "confidence": "Medium",
+        "posting_count": 16,
+        "justification": "Supported by 8-19 postings; evidence is directional. Posting month is derived from the source publication date.",
+        "posting_ids": [
+          "5964494066",
+          "5964774530",
+          "5964782207",
+          "5965395340",
+          "5967974292",
+          "5969568911",
+          "5970531286",
+          "5970562569",
+          "5972370915",
+          "5972408749",
+          "5972595057",
+          "5973111570",
+          "5975254354",
+          "5979238099",
+          "5982300432",
+          "5983333533"
+        ]
+      },
+      {
+        "finding": "34 postings were published in 2026-12.",
+        "confidence": "High",
+        "posting_count": 34,
+        "justification": "Supported by at least 20 postings. Posting month is derived from the source publication date.",
+        "posting_ids": [
+          "5983734064",
+          "5984919007",
+          "5985833675",
+          "5986177203",
+          "5986479610",
+          "5987233012",
+          "5987239980",
+          "5987462482",
+          "5987835937",
+          "5988271203",
+          "5988869388",
+          "5988869393",
+          "5989783492",
+          "5989786317",
+          "5990723811",
+          "5991319463",
+          "5993356835",
+          "5993508417",
+          "5993596793",
+          "5994548741",
+          "5995666089",
+          "5996252513",
+          "5996255177",
+          "5996767200",
+          "5996926719",
+          "5997996462",
+          "6000804540",
+          "6000805227",
+          "6000805333",
+          "6000814523",
+          "6001429083",
+          "6001461608",
+          "6002218969",
+          "6002220974"
+        ]
+      },
+      {
+        "finding": "Eurofins GSC IT DC appears most often among named employers (3 postings).",
+        "confidence": "Low",
+        "posting_count": 3,
+        "justification": "Supported by 3 postings; treat as directional. Employer counts are computed once per unique posting.",
+        "posting_ids": [
+          "5969568911",
+          "5988869388",
+          "5988869393"
+        ]
+      },
+      {
+        "finding": "Cisco appears most often among named employers (2 postings).",
+        "confidence": "Low",
+        "posting_count": 2,
+        "justification": "Supported by 2 postings; treat as directional. Employer counts are computed once per unique posting.",
+        "posting_ids": [
+          "6001461608",
+          "6002218969"
+        ]
+      },
+      {
+        "finding": "Euromonitor appears most often among named employers (2 postings).",
+        "confidence": "Low",
+        "posting_count": 2,
+        "justification": "Supported by 2 postings; treat as directional. Employer counts are computed once per unique posting.",
+        "posting_ids": [
+          "5986177203",
+          "5993356835"
+        ]
+      },
+      {
+        "finding": "Smiths Detection appears most often among named employers (2 postings).",
+        "confidence": "Low",
+        "posting_count": 2,
+        "justification": "Supported by 2 postings; treat as directional. Employer counts are computed once per unique posting.",
+        "posting_ids": [
+          "5983734064",
+          "5996767200"
+        ]
+      },
+      {
+        "finding": "Target appears most often among named employers (2 postings).",
+        "confidence": "Low",
+        "posting_count": 2,
+        "justification": "Supported by 2 postings; treat as directional. Employer counts are computed once per unique posting.",
+        "posting_ids": [
+          "5987462482",
+          "6002220974"
+        ]
+      },
+      {
+        "finding": "10.0% of relevant postings disclosed at least one salary bound.",
+        "confidence": "Low",
+        "posting_count": 5,
+        "justification": "Supported by 5 postings; treat as directional. Missing salaries are excluded, not treated as zero.",
+        "posting_ids": [
+          "5964494066",
+          "5967974292",
+          "5987233012",
+          "5993596793",
+          "5997996462"
+        ]
+      },
+      {
+        "finding": "Reporting appears in 10 postings (20.0%).",
+        "confidence": "Medium",
+        "posting_count": 10,
+        "justification": "Supported by 8-19 postings; evidence is directional. Each skill is counted once per posting after alias normalization.",
+        "posting_ids": [
+          "5972370915",
+          "5972408749",
+          "5982300432",
+          "5983333533",
+          "5984919007",
+          "5987233012",
+          "5987835937",
+          "5996255177",
+          "5996767200",
+          "5996926719"
+        ]
+      },
+      {
+        "finding": "Analytics appears in 5 postings (10.0%).",
+        "confidence": "Low",
+        "posting_count": 5,
+        "justification": "Supported by 5 postings; treat as directional. Each skill is counted once per posting after alias normalization.",
+        "posting_ids": [
+          "5985833675",
+          "5987835937",
+          "5996255177",
+          "5996767200",
+          "5996926719"
+        ]
+      },
+      {
+        "finding": "Artificial Intelligence appears in 5 postings (10.0%).",
+        "confidence": "Low",
+        "posting_count": 5,
+        "justification": "Supported by 5 postings; treat as directional. Each skill is counted once per posting after alias normalization.",
+        "posting_ids": [
+          "5965395340",
+          "5973111570",
+          "5985833675",
+          "5988869388",
+          "5988869393"
+        ]
+      },
+      {
+        "finding": "Business Intelligence appears in 5 postings (10.0%).",
+        "confidence": "Low",
+        "posting_count": 5,
+        "justification": "Supported by 5 postings; treat as directional. Each skill is counted once per posting after alias normalization.",
+        "posting_ids": [
+          "5982300432",
+          "5984919007",
+          "5988869388",
+          "5988869393",
+          "6002220974"
+        ]
+      },
+      {
+        "finding": "Data Analytics appears in 4 postings (8.0%).",
+        "confidence": "Low",
+        "posting_count": 4,
+        "justification": "Supported by 4 postings; treat as directional. Each skill is counted once per posting after alias normalization.",
+        "posting_ids": [
+          "5988869388",
+          "5988869393",
+          "6000805227",
+          "6002220974"
+        ]
+      }
+    ],
+    "recommendations": {
+      "job_title": "Data Analyst",
+      "salary_band": null,
+      "top_skills": [
+        "Reporting",
+        "Analytics",
+        "Artificial Intelligence",
+        "Business Intelligence",
+        "Data Analytics"
+      ]
+    },
+    "hiring_outlook": "Competitive",
+    "outlook_reason": "Directional classification based on observed employer demand and disclosed market signals. Vacancy counts are employer-side data and cannot establish candidate availability or hiring difficulty without supply-side and time-to-fill evidence.",
+    "run_notes": {
+      "questions": [],
+      "answers": [],
+      "postings_fetched": 50,
+      "postings_analysed": 50,
+      "broaden_attempts": 0,
+      "assumptions": [
+        "Salary range endpoints are represented by their midpoint before annualization.",
+        "Annualization uses 2,080 hours, 260 days, 52 weeks, or 12 months per year.",
+        "Salary groups are never combined across currencies; no exchange-rate conversion is applied.",
+        "Adzuna supplies local-currency salary values but often omits pay period; unknown periods are excluded from annualized statistics.",
+        "Confidence bands: Low <8 postings, Medium 8-19, High >=20."
+      ],
+      "errors": [],
+      "adzuna_requests": 0,
+      "adzuna_retries": 0,
+      "llm_calls": 2,
+      "llm_retries": 0,
+      "batch_count": 2,
+      "skill_analysis_complete": true,
+      "limits_reached": []
+    }
+  }
+}

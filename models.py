@@ -79,11 +79,19 @@ class SearchPlan(BaseModel):
     max_days_old: int = Field(ge=1)
     target_count: int = Field(ge=1)
     query: str = Field(min_length=1)
+    query_or: str | None = None
 
     @field_validator("country")
     @classmethod
     def lowercase_country(cls, value: str) -> str:
-        return value.lower()
+        normalized = value.lower()
+        supported = {
+            "gb", "us", "at", "au", "be", "br", "ca", "ch", "de", "es",
+            "fr", "in", "it", "mx", "nl", "nz", "pl", "sg", "za",
+        }
+        if normalized not in supported:
+            raise ValueError("country must be an Adzuna-supported country code")
+        return normalized
 
     @field_validator("titles")
     @classmethod
@@ -110,7 +118,10 @@ class JobPosting(BaseModel):
     created: str | None = None
     salary_min: float | None = None
     salary_max: float | None = None
+    salary_currency: str | None = None
+    salary_period: str | None = None
     contract_time: str | None = None
+    url: str | None = None
     description_snippet: str = ""
     country: str = Field(min_length=2, max_length=2)
 
@@ -181,6 +192,7 @@ class EmployerCount(BaseModel):
 
     name: str = Field(min_length=1)
     posting_count: int = Field(ge=1)
+    posting_ids: list[str] = Field(default_factory=list)
 
 
 class DemandStats(BaseModel):
@@ -193,10 +205,41 @@ class DemandStats(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     relevant_postings: int = Field(ge=0)
+    named_employer_count: int = Field(default=0, ge=0)
     dated_postings: int = Field(ge=0)
     recent_postings: int | None = Field(default=None, ge=0)
     recent_window_days: int = Field(default=14, ge=1)
     top_employers: list[EmployerCount] = Field(default_factory=list)
+    date_distribution: list["PostingDateCount"] = Field(default_factory=list)
+    recent_posting_ids: list[str] = Field(default_factory=list)
+
+
+class PostingDateCount(BaseModel):
+    """Count of dated postings in one calendar month."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    month: str = Field(min_length=7, max_length=7)
+    posting_count: int = Field(ge=1)
+    posting_ids: list[str] = Field(default_factory=list)
+
+
+class CompensationGroup(BaseModel):
+    """Annualized compensation statistics for exactly one currency."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    currency: str | None
+    period: Literal["annual"] = "annual"
+    disclosed_count: int = Field(ge=0)
+    usable_count: int = Field(ge=0)
+    disclosure_share: float | None = Field(default=None, ge=0, le=1)
+    median_annual: float | None = Field(default=None, gt=0)
+    p25_annual: float | None = Field(default=None, gt=0)
+    p75_annual: float | None = Field(default=None, gt=0)
+    excluded_unusable_count: int = Field(default=0, ge=0)
+    posting_ids: list[str] = Field(default_factory=list)
+    disclosed_posting_ids: list[str] = Field(default_factory=list)
 
 
 class CompensationStats(BaseModel):
@@ -217,6 +260,7 @@ class CompensationStats(BaseModel):
     p25_annual: float | None = Field(default=None, gt=0)
     p75_annual: float | None = Field(default=None, gt=0)
     excluded_unusable_count: int = Field(default=0, ge=0)
+    groups: list[CompensationGroup] = Field(default_factory=list)
 
 
 class SkillStat(BaseModel):
@@ -226,6 +270,8 @@ class SkillStat(BaseModel):
 
     skill: str = Field(min_length=1)
     posting_count: int = Field(ge=1)
+    percentage: float = Field(ge=0, le=100)
+    posting_ids: list[str] = Field(default_factory=list)
 
 
 class MarketAnalysis(BaseModel):
@@ -237,6 +283,9 @@ class MarketAnalysis(BaseModel):
     compensation: CompensationStats
     skills: list[SkillStat] = Field(default_factory=list)
     posting_ids: list[str] = Field(default_factory=list)
+    skills_complete: bool = True
+    failed_skill_batches: list[int] = Field(default_factory=list)
+    batch_count: int = Field(default=0, ge=0)
 
 
 class Insight(BaseModel):
@@ -247,6 +296,8 @@ class Insight(BaseModel):
     finding: str = Field(min_length=1)
     confidence: Confidence
     posting_count: int = Field(ge=0)
+    justification: str = Field(min_length=1)
+    posting_ids: list[str] = Field(default_factory=list)
 
 
 class Recommendations(BaseModel):
@@ -286,6 +337,7 @@ class RunNotes(BaseModel):
     llm_calls: int = Field(default=0, ge=0)
     llm_retries: int = Field(default=0, ge=0)
     batch_count: int = Field(default=0, ge=0)
+    skill_analysis_complete: bool = True
     limits_reached: list[str] = Field(default_factory=list)
 
 

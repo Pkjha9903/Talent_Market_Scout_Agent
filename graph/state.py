@@ -31,6 +31,7 @@ class TalentScoutState(TypedDict):
     """All data one run needs, from the hiring request through the brief."""
 
     raw_request: str
+    request: NotRequired[HiringRequest]
     role: str
     location: str
     experience_level: NotRequired[str | None]
@@ -41,14 +42,25 @@ class TalentScoutState(TypedDict):
     clarification_questions: list[str]
     clarification_answers: list[str]
     assumptions: Annotated[list[str], operator.add]
+    backend_logs: Annotated[list[dict[str, str]], operator.add]
 
     search_plan: NotRequired[SearchPlan]
     job_postings: list[JobPosting]
+    fetched_postings_count: NotRequired[int]
+    search_history: NotRequired[list[str]]
+    insufficient_data: NotRequired[bool]
+    search_min_postings: NotRequired[int]
+    search_target_postings: NotRequired[int]
+    search_max_retries: NotRequired[int]
+    max_postings: NotRequired[int]
     enough_postings: NotRequired[bool]
+    broaden_pending: NotRequired[bool]
 
     retry_counter: RetryCounter
     analysis: NotRequired[MarketAnalysis]
     report: NotRequired[MarketBrief]
+    report_json: NotRequired[str]
+    report_markdown: NotRequired[str]
     run_notes: NotRequired[RunNotes]
     errors: Annotated[list[RunError], operator.add]
 
@@ -62,11 +74,13 @@ def initial_state(request: HiringRequest) -> TalentScoutState:
     raw_request = request.raw_text or _default_raw_request(request)
     state: TalentScoutState = {
         "raw_request": raw_request,
+        "request": request,
         "role": request.role,
         "location": request.location,
         "clarification_questions": [],
         "clarification_answers": [],
         "assumptions": [],
+        "backend_logs": [],
         "job_postings": [],
         "retry_counter": RetryCounter(),
         "errors": [],

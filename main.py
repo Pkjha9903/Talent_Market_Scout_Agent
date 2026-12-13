@@ -1,35 +1,26 @@
-"""Entry point for the Phase 2 scaffold.
+"""Print a non-secret configuration summary for local diagnostics.
 
-Builds a sample hiring request and starting state, then loads settings when
-credentials are present. It does not compile the graph or call an API.
+Run the user interface with ``streamlit run app.py``.
 """
 
 from __future__ import annotations
 
 from config import ConfigError, load_settings
-from graph.state import initial_state
-from models import HiringRequest
 
 
 def main() -> None:
-    request = HiringRequest(
-        role="Data Analyst",
-        location="Bangalore",
-        raw_text="Data Analyst, Bangalore",
-    )
-    state = initial_state(request)
-    print("Talent Market Scout scaffold")
-    print(f"Raw request: {state['raw_request']}")
-    print(f"Role: {state['role']}")
-    print(f"Location: {state['location']}")
-    print(f"State fields: {', '.join(sorted(state))}")
+    print("Talent Market Scout configuration check")
     try:
         settings = load_settings()
     except ConfigError as exc:
         print(f"Configuration: {exc}")
         return
     summary = settings.public_summary()
-    print(f"Configuration loaded. Model: {summary['openai_model']}")
+    print(
+        "Configuration loaded. Models: "
+        f"clarification={summary['clarification_model']}, "
+        f"report={summary['report_model']}"
+    )
     print(
         "Limits: "
         f"min postings={summary['search_min_postings']}, "

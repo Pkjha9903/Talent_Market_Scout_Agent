@@ -1,0 +1,230 @@
+{
+  "sample_metadata": {
+    "scenario": "clarified_engineer_texas",
+    "generated_at_utc": "2026-12-13T08:51:01.926845+00:00",
+    "posting_source": "Adzuna Jobs API; one page maximum per run",
+    "real_postings_collected": 8,
+    "llm_skill_extraction": "configured Gemini model with deterministic fallback on failure",
+    "synthetic_fixture": false,
+    "questions_asked": [
+      "What kind of Engineer do you mean (for example, backend, frontend, or data engineer)?",
+      "Which city or metro area in Texas should I use for the talent search?",
+      "What experience level should I target?"
+    ],
+    "clarification_answers": [
+      "Backend Engineer",
+      "Austin",
+      "2-5 years"
+    ]
+  },
+  "final_report": {
+    "summary": "This scan covers Backend Engineer opportunities in Austin, Texas. Commonly requested capabilities include Java, Python, AWS. Salary disclosures are present, but pay comparisons are separated by currency and period.",
+    "insights": [
+      {
+        "finding": "Collected 8 relevant unique job postings for Backend Engineer in Austin, Texas.",
+        "confidence": "Medium",
+        "posting_count": 8,
+        "justification": "Supported by 8-19 postings; evidence is directional. Count is computed after normalization, deduplication, and relevance filtering.",
+        "posting_ids": [
+          "5984813620",
+          "5981247370",
+          "5997015107",
+          "5970130327",
+          "5975852240",
+          "5978026926",
+          "5981041105",
+          "5999247465"
+        ]
+      },
+      {
+        "finding": "3 dated postings fall within the last 14 days.",
+        "confidence": "Low",
+        "posting_count": 3,
+        "justification": "Supported by 3 postings; treat as directional. Recent activity uses parseable posting dates and a rolling window.",
+        "posting_ids": [
+          "5984813620",
+          "5997015107",
+          "5999247465"
+        ]
+      },
+      {
+        "finding": "5 postings were published in 2026-11.",
+        "confidence": "Low",
+        "posting_count": 5,
+        "justification": "Supported by 5 postings; treat as directional. Posting month is derived from the source publication date.",
+        "posting_ids": [
+          "5970130327",
+          "5975852240",
+          "5978026926",
+          "5981041105",
+          "5981247370"
+        ]
+      },
+      {
+        "finding": "3 postings were published in 2026-12.",
+        "confidence": "Low",
+        "posting_count": 3,
+        "justification": "Supported by 3 postings; treat as directional. Posting month is derived from the source publication date.",
+        "posting_ids": [
+          "5984813620",
+          "5997015107",
+          "5999247465"
+        ]
+      },
+      {
+        "finding": "Base Power Company appears most often among named employers (1 postings).",
+        "confidence": "Low",
+        "posting_count": 1,
+        "justification": "Supported by 1 postings; treat as directional. Employer counts are computed once per unique posting.",
+        "posting_ids": [
+          "5978026926"
+        ]
+      },
+      {
+        "finding": "CrowdStrike appears most often among named employers (1 postings).",
+        "confidence": "Low",
+        "posting_count": 1,
+        "justification": "Supported by 1 postings; treat as directional. Employer counts are computed once per unique posting.",
+        "posting_ids": [
+          "5970130327"
+        ]
+      },
+      {
+        "finding": "Halcyon appears most often among named employers (1 postings).",
+        "confidence": "Low",
+        "posting_count": 1,
+        "justification": "Supported by 1 postings; treat as directional. Employer counts are computed once per unique posting.",
+        "posting_ids": [
+          "5975852240"
+        ]
+      },
+      {
+        "finding": "PayPal appears most often among named employers (1 postings).",
+        "confidence": "Low",
+        "posting_count": 1,
+        "justification": "Supported by 1 postings; treat as directional. Employer counts are computed once per unique posting.",
+        "posting_ids": [
+          "5981041105"
+        ]
+      },
+      {
+        "finding": "Self Financial appears most often among named employers (1 postings).",
+        "confidence": "Low",
+        "posting_count": 1,
+        "justification": "Supported by 1 postings; treat as directional. Employer counts are computed once per unique posting.",
+        "posting_ids": [
+          "5997015107"
+        ]
+      },
+      {
+        "finding": "100.0% of relevant postings disclosed at least one salary bound.",
+        "confidence": "Medium",
+        "posting_count": 8,
+        "justification": "Supported by 8-19 postings; evidence is directional. Missing salaries are excluded, not treated as zero.",
+        "posting_ids": [
+          "5970130327",
+          "5975852240",
+          "5978026926",
+          "5981041105",
+          "5981247370",
+          "5984813620",
+          "5997015107",
+          "5999247465"
+        ]
+      },
+      {
+        "finding": "Java appears in 2 postings (25.0%).",
+        "confidence": "Low",
+        "posting_count": 2,
+        "justification": "Supported by 2 postings; treat as directional. Each skill is counted once per posting after alias normalization.",
+        "posting_ids": [
+          "5981247370",
+          "5999247465"
+        ]
+      },
+      {
+        "finding": "Python appears in 2 postings (25.0%).",
+        "confidence": "Low",
+        "posting_count": 2,
+        "justification": "Supported by 2 postings; treat as directional. Each skill is counted once per posting after alias normalization.",
+        "posting_ids": [
+          "5981041105",
+          "5981247370"
+        ]
+      },
+      {
+        "finding": "AWS appears in 1 postings (12.5%).",
+        "confidence": "Low",
+        "posting_count": 1,
+        "justification": "Supported by 1 postings; treat as directional. Each skill is counted once per posting after alias normalization.",
+        "posting_ids": [
+          "5981247370"
+        ]
+      },
+      {
+        "finding": "Ai appears in 1 postings (12.5%).",
+        "confidence": "Low",
+        "posting_count": 1,
+        "justification": "Supported by 1 postings; treat as directional. Each skill is counted once per posting after alias normalization.",
+        "posting_ids": [
+          "5999247465"
+        ]
+      },
+      {
+        "finding": "Ai Models appears in 1 postings (12.5%).",
+        "confidence": "Low",
+        "posting_count": 1,
+        "justification": "Supported by 1 postings; treat as directional. Each skill is counted once per posting after alias normalization.",
+        "posting_ids": [
+          "5975852240"
+        ]
+      }
+    ],
+    "recommendations": {
+      "job_title": "Backend Engineer",
+      "salary_band": null,
+      "top_skills": [
+        "Java",
+        "Python",
+        "AWS",
+        "Ai",
+        "Ai Models"
+      ]
+    },
+    "hiring_outlook": "Competitive",
+    "outlook_reason": "Directional classification based on observed employer demand and disclosed market signals. Vacancy counts are employer-side data and cannot establish candidate availability or hiring difficulty without supply-side and time-to-fill evidence.",
+    "run_notes": {
+      "questions": [
+        "What kind of Engineer do you mean (for example, backend, frontend, or data engineer)?",
+        "Which city or metro area in Texas should I use for the talent search?",
+        "What experience level should I target?"
+      ],
+      "answers": [
+        "Backend Engineer",
+        "Austin",
+        "2-5 years"
+      ],
+      "postings_fetched": 50,
+      "postings_analysed": 8,
+      "broaden_attempts": 0,
+      "assumptions": [
+        "Clarification: What kind of Engineer do you mean (for example, backend, frontend, or data engineer)? Answer: Backend Engineer",
+        "Clarification: Which city or metro area in Texas should I use for the talent search? Answer: Austin",
+        "Clarification: What experience level should I target? Answer: 2-5 years",
+        "Salary range endpoints are represented by their midpoint before annualization.",
+        "Annualization uses 2,080 hours, 260 days, 52 weeks, or 12 months per year.",
+        "Salary groups are never combined across currencies; no exchange-rate conversion is applied.",
+        "Adzuna supplies local-currency salary values but often omits pay period; unknown periods are excluded from annualized statistics.",
+        "Confidence bands: Low <8 postings, Medium 8-19, High >=20."
+      ],
+      "errors": [],
+      "adzuna_requests": 0,
+      "adzuna_retries": 0,
+      "llm_calls": 1,
+      "llm_retries": 0,
+      "batch_count": 1,
+      "skill_analysis_complete": true,
+      "limits_reached": []
+    }
+  }
+}
