@@ -7,9 +7,10 @@ import logging
 import math
 import os
 import re
+import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 from typing import Any, Callable, Iterable
 
 from dotenv import load_dotenv
@@ -69,12 +70,18 @@ class SkillBatchResponse(BaseModel):
 
 
 def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
-    load_dotenv(override=False)
     try:
         value = int(os.getenv(name, str(default)))
     except ValueError:
         value = default
     return min(maximum, max(minimum, value))
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, str(default)))
+    except ValueError:
+        return default
 
 
 def _text_tokens(postings: list[JobPosting], description_chars: int) -> list[dict[str, str]]:
@@ -158,8 +165,8 @@ def _extract_batch_with_llm(llm: Any, postings: list[JobPosting], chars: int) ->
         "Do not infer skills from the job title alone unless it explicitly names a skill. "
         f"Input postings: {json.dumps(payload, ensure_ascii=False)}"
     )
-    result = structured.invoke(prompt)
-    return result if isinstance(result, SkillBatchResponse) else SkillBatchResponse.model_validate(result)
+    # process_one validates all extractor responses in one shared place.
+    return structured.invoke(prompt)
 
 
 def _percentile(values: list[float], probability: float) -> float | None:
@@ -212,10 +219,6 @@ def _compensation(postings: list[JobPosting]) -> CompensationStats:
         p25 = _percentile(values, 0.25)
         p75 = _percentile(values, 0.75)
         usable_ids = [posting_id for posting_id, _ in annual_values]
-        disclosed_ids_for_currency = [
-            posting.id for posting in salary_postings
-            if posting.salary_min is not None or posting.salary_max is not None
-        ]
         groups.append(CompensationGroup(
             currency=currency,
             disclosed_count=len(salary_postings),
@@ -226,7 +229,7 @@ def _compensation(postings: list[JobPosting]) -> CompensationStats:
             p75_annual=p75,
             excluded_unusable_count=len(salary_postings) - len(values),
             posting_ids=usable_ids,
-            disclosed_posting_ids=sorted(disclosed_ids_for_currency),
+            disclosed_posting_ids=sorted(posting.id for posting in salary_postings),
         ))
     usable_groups = [group for group in groups if group.usable_count]
     primary = usable_groups[0] if len(usable_groups) == 1 else None
@@ -260,12 +263,9 @@ def _demand(postings: list[JobPosting], *, recent_window_days: int, as_of: date)
             employer_ids[key].append(posting.id)
         if posting.created:
             try:
-                published = datetime.fromisoformat(posting.created.replace("Z", "+00:00")).date()
-            except ValueError:
-                try:
-                    published = date.fromisoformat(posting.created[:10])
-                except ValueError:
-                    continue
+                published = date.fromisoformat(posting.created[:10])
+            except (TypeError, ValueError):
+                continue
             dated += 1
             month = published.strftime("%Y-%m")
             month_counts[month] += 1
@@ -297,6 +297,7 @@ def analyze_market(
     *,
     skill_llm: Any = None,
     skill_extractor: Callable[[list[JobPosting]], SkillBatchResponse | dict[str, Any]] | None = None,
+    progress_callback: Callable[[int, int], None] | None = None,
     as_of: date | None = None,
 ) -> tuple[MarketAnalysis, dict[str, Any]]:
     """Calculate final stats from unique postings and extract skills in batches.
@@ -304,13 +305,15 @@ def analyze_market(
     Confidence interpretation thresholds live in report_generation.py:
     fewer than 8 supporting postings is Low, 8-19 Medium, and 20+ High.
     """
+    load_dotenv(override=False)
     unique = {posting.id: posting for posting in postings}
     records = list(unique.values())
     batch_size = _env_int("LLM_BATCH_SIZE", 25, 1, 100)
     token_budget = _env_int("LLM_TOKEN_BUDGET", 8000, 1000, 100000)
     description_chars = _env_int("LLM_DESCRIPTION_CHARS", 400, 80, 2000)
-    max_concurrency = _env_int("LLM_MAX_CONCURRENCY", 2, 1, 8)
-    max_retries = _env_int("LLM_MAX_RETRIES", 2, 0, 5)
+    max_concurrency = _env_int("LLM_MAX_CONCURRENCY", 1, 1, 8)
+    max_retries = _env_int("LLM_MAX_RETRIES", 1, 0, 5)
+    retry_backoff = min(60.0, max(0.0, _env_float("LLM_RETRY_BACKOFF_SECONDS", 1.0)))
     batches = make_batches(
         records,
         batch_size=batch_size,
@@ -329,6 +332,8 @@ def analyze_market(
             return index, {p.id: set(_deterministic_skills(p)) for p in batch}, 0, 0, "No LLM supplied; deterministic skill dictionary fallback used."
         last_error = ""
         for attempt in range(max_retries + 1):
+            if attempt and retry_backoff:
+                time.sleep(min(60.0, retry_backoff * (2 ** (attempt - 1))))
             call_count += 1
             if attempt:
                 retry_count += 1
@@ -361,14 +366,18 @@ def analyze_market(
     if batches:
         with ThreadPoolExecutor(max_workers=min(max_concurrency, len(batches))) as pool:
             futures = [pool.submit(process_one, index, batch) for index, batch in enumerate(batches, 1)]
+            completed = 0
             for future in as_completed(futures):
                 index, result, calls, retries, error = future.result()
+                completed += 1
                 batch_results[index] = result
                 totals["llm_calls"] += calls
                 totals["llm_retries"] += retries
                 if error:
                     failed_batches.append(index)
                     errors.append(f"Skill extraction batch {index} incomplete ({error}); deterministic dictionary fallback used.")
+                if progress_callback is not None:
+                    progress_callback(completed, len(batches))
     for result in batch_results.values():
         skills_by_id.update(result)
 

@@ -39,6 +39,22 @@ def confidence_for(supporting_postings: int) -> tuple[str, str]:
     return "Low", f"Supported by {supporting_postings} postings; treat as directional."
 
 
+def _evidence_insight(
+    finding: str,
+    supporting_postings: int,
+    explanation: str,
+    posting_ids: list[str],
+) -> Insight:
+    confidence, rationale = confidence_for(supporting_postings)
+    return Insight(
+        finding=finding,
+        confidence=confidence,
+        posting_count=supporting_postings,
+        justification=f"{rationale} {explanation}",
+        posting_ids=posting_ids,
+    )
+
+
 def hiring_outlook_for(analysis: MarketAnalysis) -> tuple[str, str]:
     """Classify observed demand using posting volume, recency, and employer spread.
 
@@ -171,55 +187,45 @@ def create_market_brief(
     """Build one validated brief; all numeric findings carry evidence IDs."""
     insights: list[Insight] = []
     demand = analysis.demand
-    conf, why = confidence_for(demand.relevant_postings)
-    insights.append(Insight(
+    insights.append(_evidence_insight(
         finding=f"Collected {demand.relevant_postings} relevant unique job postings for {role} in {location}.",
-        confidence=conf,
-        posting_count=demand.relevant_postings,
-        justification=why + " Count is computed after normalization, deduplication, and relevance filtering.",
+        supporting_postings=demand.relevant_postings,
+        explanation="Count is computed after normalization, deduplication, and relevance filtering.",
         posting_ids=analysis.posting_ids,
     ))
     if demand.recent_postings is not None:
-        conf, why = confidence_for(len(demand.recent_posting_ids))
-        insights.append(Insight(
+        insights.append(_evidence_insight(
             finding=f"{demand.recent_postings} dated postings fall within the last {demand.recent_window_days} days.",
-            confidence=conf,
-            posting_count=demand.recent_postings,
-            justification=why + " Recent activity uses parseable posting dates and a rolling window.",
+            supporting_postings=len(demand.recent_posting_ids),
+            explanation="Recent activity uses parseable posting dates and a rolling window.",
             posting_ids=demand.recent_posting_ids,
         ))
     for month in demand.date_distribution:
-        conf, why = confidence_for(month.posting_count)
-        insights.append(Insight(
+        insights.append(_evidence_insight(
             finding=f"{month.posting_count} postings were published in {month.month}.",
-            confidence=conf,
-            posting_count=month.posting_count,
-            justification=why + " Posting month is derived from the source publication date.",
+            supporting_postings=month.posting_count,
+            explanation="Posting month is derived from the source publication date.",
             posting_ids=month.posting_ids,
         ))
     for employer in demand.top_employers:
-        conf, why = confidence_for(employer.posting_count)
-        insights.append(Insight(
+        insights.append(_evidence_insight(
             finding=f"{employer.name} appears most often among named employers ({employer.posting_count} postings).",
-            confidence=conf,
-            posting_count=employer.posting_count,
-            justification=why + " Employer counts are computed once per unique posting.",
+            supporting_postings=employer.posting_count,
+            explanation="Employer counts are computed once per unique posting.",
             posting_ids=employer.posting_ids,
         ))
 
     for group in analysis.compensation.groups:
         if not group.usable_count:
             continue
-        conf, why = confidence_for(group.usable_count)
-        insights.append(Insight(
+        insights.append(_evidence_insight(
             finding=(
                 f"{group.currency} annualized midpoint median is {group.median_annual:,.0f}; "
                 f"middle 50% is {group.p25_annual:,.0f}-{group.p75_annual:,.0f} "
                 f"from {group.usable_count} usable salary disclosures."
             ),
-            confidence=conf,
-            posting_count=group.usable_count,
-            justification=why + " Salary range endpoints are reduced to a midpoint, annualized by the stated period, and never combined across currencies.",
+            supporting_postings=group.usable_count,
+            explanation="Salary range endpoints are reduced to a midpoint, annualized by the stated period, and never combined across currencies.",
             posting_ids=group.posting_ids,
         ))
     if demand.relevant_postings:
@@ -228,22 +234,18 @@ def create_market_brief(
             for posting_id in group.disclosed_posting_ids
         ]
         disclosed_count = analysis.compensation.disclosed_count
-        conf, why = confidence_for(disclosed_count)
         share = analysis.compensation.disclosure_share or 0.0
-        insights.append(Insight(
+        insights.append(_evidence_insight(
             finding=f"{share:.1%} of relevant postings disclosed at least one salary bound.",
-            confidence=conf,
-            posting_count=disclosed_count,
-            justification=why + " Missing salaries are excluded, not treated as zero.",
+            supporting_postings=disclosed_count,
+            explanation="Missing salaries are excluded, not treated as zero.",
             posting_ids=disclosed_ids,
         ))
     for skill in analysis.skills[:5]:
-        conf, why = confidence_for(skill.posting_count)
-        insights.append(Insight(
+        insights.append(_evidence_insight(
             finding=f"{skill.skill} appears in {skill.posting_count} postings ({skill.percentage:.1f}%).",
-            confidence=conf,
-            posting_count=skill.posting_count,
-            justification=why + " Each skill is counted once per posting after alias normalization.",
+            supporting_postings=skill.posting_count,
+            explanation="Each skill is counted once per posting after alias normalization.",
             posting_ids=skill.posting_ids,
         ))
 

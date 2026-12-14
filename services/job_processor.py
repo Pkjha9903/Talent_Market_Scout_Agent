@@ -145,7 +145,6 @@ def normalize_posting(raw: JobPosting | dict[str, Any], country: str | None = No
             salary_max=salary_max,
             salary_currency=currency,
             salary_period=period,
-            contract_time=_display(_value(raw, "contract_time", "contract_type")),
             url=url,
             description_snippet=description,
             country=country_code,

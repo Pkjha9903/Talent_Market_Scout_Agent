@@ -73,7 +73,6 @@ class SearchPlan(BaseModel):
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    titles: list[str] = Field(min_length=1)
     country: str = Field(min_length=2, max_length=2)
     where: str = Field(min_length=1)
     max_days_old: int = Field(ge=1)
@@ -93,15 +92,6 @@ class SearchPlan(BaseModel):
             raise ValueError("country must be an Adzuna-supported country code")
         return normalized
 
-    @field_validator("titles")
-    @classmethod
-    def titles_are_nonempty(cls, value: list[str]) -> list[str]:
-        cleaned = [title.strip() for title in value if title and title.strip()]
-        if not cleaned:
-            raise ValueError("titles must include at least one title.")
-        return cleaned
-
-
 class JobPosting(BaseModel):
     """One deduped Adzuna posting.
 
@@ -120,7 +110,6 @@ class JobPosting(BaseModel):
     salary_max: float | None = None
     salary_currency: str | None = None
     salary_period: str | None = None
-    contract_time: str | None = None
     url: str | None = None
     description_snippet: str = ""
     country: str = Field(min_length=2, max_length=2)
@@ -129,7 +118,6 @@ class JobPosting(BaseModel):
         "company",
         "location",
         "created",
-        "contract_time",
         mode="before",
     )
     @classmethod

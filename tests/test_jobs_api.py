@@ -39,7 +39,7 @@ class JobsAPITests(unittest.TestCase):
 
     def test_fetch_uses_official_endpoint_params_normalizes_and_deduplicates(self):
         plan = SearchPlan(
-            titles=["Backend Engineer"], country="gb", where="London",
+            country="gb", where="London",
             max_days_old=14, target_count=10, query="Backend Engineer",
         )
         responses = [
@@ -49,7 +49,6 @@ class JobsAPITests(unittest.TestCase):
                     "company": {"display_name": "Example Co"},
                     "location": {"display_name": "London"},
                     "salary_min": 60000, "salary_max": 80000,
-                    "contract_type": "permanent", "contract_time": "full_time",
                     "redirect_url": "https://adzuna.example/jobs/42", "description": "Python role",
                 },
                 {"id": "missing-title"},
@@ -83,7 +82,7 @@ class JobsAPITests(unittest.TestCase):
         with patch("tools.jobs_api.httpx.get", return_value=response) as get:
             with self.assertRaises(JobsAPIAuthError):
                 fetch_job_postings(SearchPlan(
-                    titles=["Engineer"], country="us", where="Texas",
+                    country="us", where="Texas",
                     max_days_old=30, target_count=10, query="Engineer",
                 ))
         self.assertEqual(get.call_count, 1)
@@ -102,7 +101,7 @@ class JobsAPITests(unittest.TestCase):
         with patch.dict("os.environ", {"ADZUNA_MAX_RETRIES": "1"}):
             with patch("tools.jobs_api.httpx.get", side_effect=[limited, okay]) as get:
                 postings = fetch_job_postings(SearchPlan(
-                    titles=["Engineer"], country="us", where="Austin",
+                    country="us", where="Austin",
                     max_days_old=30, target_count=10, query="Engineer",
                 ))
         self.assertEqual(postings, [])

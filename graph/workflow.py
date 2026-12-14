@@ -32,6 +32,14 @@ from services.report_generation import create_market_brief, render_report_markdo
 
 MIN_POSTINGS = 15
 MAX_BROADEN_RETRIES = 2
+KNOWN_CITIES = {
+    "bangalore", "bengaluru", "mumbai", "delhi", "hyderabad", "chennai",
+    "pune", "london", "singapore", "new york", "san francisco",
+}
+INDIA_LOCATION_HINTS = (
+    "india", "bangalore", "bengaluru", "mumbai", "delhi", "hyderabad",
+    "chennai", "pune",
+)
 
 
 class BroadeningProposal(BaseModel):
@@ -75,13 +83,8 @@ def validate_request(state: TalentScoutState) -> dict[str, Any]:
     """Mark specific role and city requests clear; vague inputs are clarified."""
     role = state["role"].strip()
     location = state["location"].strip()
-    role_is_specific = len(role.split()) >= 2 or role.lower() in {
-        "data analyst", "software engineer", "backend engineer", "product manager"
-    }
-    location_is_specific = "," in location or location.lower() in {
-        "bangalore", "bengaluru", "mumbai", "delhi", "hyderabad", "chennai",
-        "pune", "london", "singapore", "new york", "san francisco",
-    }
+    role_is_specific = len(role.split()) >= 2
+    location_is_specific = _location_is_specific(location)
     clear = role_is_specific and location_is_specific
     return {
         "request_clear": clear,
@@ -97,10 +100,7 @@ def _questions_for(state: TalentScoutState) -> list[str]:
         questions.append(
             f"What kind of {role or 'role'} do you mean (for example, backend, frontend, or data engineer)?"
         )
-    if "," not in location and location.lower() not in {
-        "bangalore", "bengaluru", "mumbai", "delhi", "hyderabad", "chennai",
-        "pune", "london", "singapore", "new york", "san francisco",
-    }:
+    if not _location_is_specific(location):
         questions.append(
             f"Which city or metro area in {location} should I use for the talent search?"
         )
@@ -150,11 +150,9 @@ def clarify_request(state: TalentScoutState) -> dict[str, Any]:
 def plan_search(state: TalentScoutState) -> dict[str, Any]:
     """Create a modest, typed search plan from the clarified request."""
     location = state["location"]
-    country = "in" if any(x in location.lower() for x in ("india", "bangalore", "bengaluru", "mumbai", "delhi", "hyderabad", "chennai", "pune")) else "us"
-    titles = [state["role"]]
+    country = _country_for_location(location)
     query = state["role"]
     plan = SearchPlan(
-        titles=titles,
         country=country,
         where=location,
         max_days_old=30,
@@ -164,6 +162,88 @@ def plan_search(state: TalentScoutState) -> dict[str, Any]:
     return {
         "search_plan": plan,
         "backend_logs": [_event("Search plan", f"title={plan.query}; location={plan.where}; country={plan.country}; target={plan.target_count}; recency_days={plan.max_days_old}")],
+    }
+
+
+def approve_search_plan(state: TalentScoutState) -> dict[str, Any]:
+    """Pause before the first API request so the user can approve or edit the plan."""
+    plan = state["search_plan"]
+    request = state["request"]
+    decision = interrupt({
+        "type": "search_plan_approval",
+        "plan": plan.model_dump(mode="json"),
+        "request": {
+            "role": state["role"],
+            "location": state["location"],
+            "experience_level": state.get("experience_level") or "",
+            "work_mode": state.get("work_mode") or "",
+            "currency": state.get("currency") or "",
+        },
+        "instructions": "Resume with {'action': 'approve'} or {'action': 'edit', ...}.",
+    })
+    if not isinstance(decision, dict):
+        raise ValueError("Search plan response must be an approval or edit object.")
+    if decision.get("action") == "approve":
+        return {"backend_logs": [_event("Plan approval", "User approved the search plan; fetching can begin.")]}
+    if decision.get("action") != "edit":
+        raise ValueError("Search plan action must be 'approve' or 'edit'.")
+
+    role = str(decision.get("role", state["role"])).strip()
+    location = str(decision.get("location", state["location"])).strip()
+    experience = str(decision.get("experience_level", state.get("experience_level") or "")).strip() or None
+    work_mode = str(decision.get("work_mode", state.get("work_mode") or "")).strip().lower() or None
+    currency = str(decision.get("currency", state.get("currency") or "")).strip() or None
+    if not role or not location:
+        raise ValueError("Role and location are required to edit the search plan.")
+
+    titles_value = decision.get("titles", [plan.query, *(plan.query_or.split(" | ") if plan.query_or else [])])
+    if isinstance(titles_value, str):
+        titles = [part.strip() for part in titles_value.split(",") if part.strip()]
+    elif isinstance(titles_value, list):
+        titles = [str(part).strip() for part in titles_value if str(part).strip()]
+    else:
+        titles = []
+    old_titles = [plan.query, *(plan.query_or.split(" | ") if plan.query_or else [])]
+    if role != state["role"] and titles == old_titles:
+        titles = [role]
+    if not titles:
+        titles = [role]
+    max_days_old = int(decision.get("max_days_old", plan.max_days_old))
+    target_count = int(decision.get("target_count", plan.target_count))
+    max_postings = state.get("max_postings", 250)
+    target_count = min(max(1, target_count), max_postings)
+    updated_plan = SearchPlan(
+        country=str(decision.get("country") or _country_for_location(location)),
+        where=location,
+        max_days_old=max_days_old,
+        target_count=target_count,
+        query=titles[0],
+        query_or=" | ".join(dict.fromkeys(titles[1:])) or None,
+    )
+    updated_request = HiringRequest.model_validate({
+        **request.model_dump(),
+        "role": role,
+        "location": location,
+        "experience_level": experience,
+        "work_mode": work_mode,
+        "currency": currency,
+    })
+    changes = [
+        f"role={role}", f"location={location}", f"titles={', '.join(titles)}",
+        f"recency_days={max_days_old}", f"target={target_count}",
+    ]
+    return {
+        "request": updated_request,
+        "role": role,
+        "location": location,
+        "experience_level": experience,
+        "work_mode": work_mode,
+        "currency": currency,
+        "search_plan": updated_plan,
+        "search_target_postings": target_count,
+        "search_min_postings": min(state.get("search_min_postings", target_count), target_count),
+        "assumptions": ["User edited the search plan before any Adzuna fetch."],
+        "backend_logs": [_event("Plan approval", "User edited the search plan; " + "; ".join(changes))],
     }
 
 
@@ -377,12 +457,14 @@ def analyze_market(
     *,
     skill_llm: Any = None,
     skill_extractor: Callable[..., Any] | None = None,
+    progress_callback: Callable[[int, int], None] | None = None,
 ) -> dict[str, Any]:
     """Run deterministic market calculations and batched skill extraction."""
     analysis, metrics = calculate_market_analysis(
         state.get("job_postings", []),
         skill_llm=skill_llm,
         skill_extractor=skill_extractor,
+        progress_callback=progress_callback,
     )
     count = len(state.get("job_postings", []))
     limits = list(state.get("run_notes", RunNotes()).limits_reached)
@@ -467,6 +549,15 @@ def _route_after_clarification(_: TalentScoutState) -> str:
     return "plan_search"
 
 
+def _location_is_specific(location: str) -> bool:
+    normalized = location.strip().casefold()
+    return "," in normalized or normalized in KNOWN_CITIES
+
+
+def _country_for_location(location: str) -> str:
+    return "in" if any(hint in location.lower() for hint in INDIA_LOCATION_HINTS) else "us"
+
+
 def _route_after_check(state: TalentScoutState) -> str:
     if state["enough_postings"]:
         return "analyze_market"
@@ -509,6 +600,7 @@ def build_graph(
     builder.add_node("validate_request", validate_request)
     builder.add_node("clarify_request", clarify_request)
     builder.add_node("plan_search", plan_search)
+    builder.add_node("approve_search_plan", approve_search_plan)
     def fetch_node(state: TalentScoutState) -> dict[str, Any]:
         llm = job_search_llm or broadening_llm
         if llm is None and jobs_fetcher is None:
@@ -537,7 +629,20 @@ def build_graph(
                 llm = get_medium_level_llm()
             except (ValueError, ImportError):
                 llm = None
-        return analyze_market(state, skill_llm=llm, skill_extractor=skill_extractor)
+        try:
+            from langgraph.config import get_stream_writer
+
+            writer = get_stream_writer()
+            progress = lambda done, total: writer({
+                "stage": "Skill extraction",
+                "message": f"Analyzed skill batch {done} of {total}…",
+            })
+        except (ImportError, RuntimeError):
+            progress = None
+        return analyze_market(
+            state, skill_llm=llm, skill_extractor=skill_extractor,
+            progress_callback=progress,
+        )
 
     def report_node(state: TalentScoutState) -> dict[str, Any]:
         llm = narrative_llm if narrative_llm is not None else skill_llm
@@ -550,7 +655,8 @@ def build_graph(
     builder.add_edge("intake_request", "validate_request")
     builder.add_conditional_edges("validate_request", _route_after_validation)
     builder.add_conditional_edges("clarify_request", _route_after_clarification)
-    builder.add_edge("plan_search", "fetch_jobs")
+    builder.add_edge("plan_search", "approve_search_plan")
+    builder.add_edge("approve_search_plan", "fetch_jobs")
     builder.add_edge("fetch_jobs", "check_postings")
     builder.add_conditional_edges("check_postings", _route_after_check)
     builder.add_edge("broaden_search", "fetch_jobs")
@@ -564,6 +670,7 @@ def build_graph(
             "MarketAnalysis", "MarketBrief", "RunNotes", "DemandStats",
             "CompensationStats", "CompensationGroup", "PostingDateCount",
             "Insight", "Recommendations", "EmployerCount", "SkillStat",
+            "RunError",
         )
     ]
     saver = checkpointer or MemorySaver(
@@ -574,6 +681,7 @@ def build_graph(
 
 def new_request_state(request: HiringRequest) -> TalentScoutState:
     """Convenience input constructor for command-line use and examples."""
+    load_dotenv(override=False)
     state = initial_state(request)
     state["max_postings"] = _bounded_int("ADZUNA_MAX_POSTINGS", 250, 1, 500)
     target = _bounded_int("SEARCH_TARGET_POSTINGS", 25, 1, state["max_postings"])
@@ -588,7 +696,6 @@ def new_request_state(request: HiringRequest) -> TalentScoutState:
 
 
 def _bounded_int(name: str, default: int, minimum: int, maximum: int) -> int:
-    load_dotenv(override=False)
     try:
         value = int(os.getenv(name, str(default)))
     except ValueError:
@@ -597,7 +704,7 @@ def _bounded_int(name: str, default: int, minimum: int, maximum: int) -> int:
 
 
 __all__ = [
-    "Command", "MemorySaver", "analyze_market", "build_graph", "check_postings",
+    "Command", "MemorySaver", "analyze_market", "approve_search_plan", "build_graph", "check_postings",
     "clarify_request", "fetch_jobs", "generate_report", "intake_request",
     "broaden_search", "new_request_state", "plan_search", "validate_request",
 ]

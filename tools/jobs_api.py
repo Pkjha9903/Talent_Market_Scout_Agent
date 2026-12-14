@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import json
 import logging
-import math
-import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -17,11 +15,10 @@ from email.utils import parsedate_to_datetime
 from typing import Any, Callable
 
 import httpx
-from dotenv import load_dotenv
 from langchain_core.tools import tool
 from pydantic import BaseModel, Field, field_validator
 
-from config import load_settings
+from config import Settings, load_settings
 from models import JobPosting, SearchPlan
 from services.job_processor import normalize_posting as normalize_job_posting, process_postings
 
@@ -90,17 +87,6 @@ def _get_semaphore(limit: int) -> threading.BoundedSemaphore:
         return _request_semaphore
 
 
-def _credentials() -> tuple[str, str]:
-    load_dotenv(override=False)
-    app_id = os.getenv("ADZUNA_APP_ID", "").strip()
-    app_key = os.getenv("ADZUNA_APP_KEY", "").strip()
-    if not app_id or not app_key:
-        # Config loader provides consistent credential validation without
-        # exposing either credential in exception text or logs.
-        raise JobsAPIAuthError("ADZUNA_APP_ID and ADZUNA_APP_KEY are required.")
-    return app_id, app_key
-
-
 def _retry_delay(response: httpx.Response | None, attempt: int, base: float) -> float:
     if response is not None:
         retry_after = response.headers.get("Retry-After")
@@ -116,10 +102,10 @@ def _retry_delay(response: httpx.Response | None, attempt: int, base: float) -> 
 
 
 def _request_page(
-    *, plan: SearchPlan, page: int, salary_min: int | None, salary_max: int | None,
+    *, settings: Settings, credentials: tuple[str, str], plan: SearchPlan, page: int,
+    salary_min: int | None, salary_max: int | None,
 ) -> dict[str, Any]:
-    settings = load_settings()
-    app_id, app_key = _credentials()
+    app_id, app_key = credentials
     params: dict[str, str | int] = {
         "app_id": app_id,
         "app_key": app_key,
@@ -165,7 +151,7 @@ def _request_page(
                 raise JobsAPIResponseError(f"Adzuna request failed (HTTP {response.status_code}).")
             try:
                 payload = response.json()
-            except (ValueError, json.JSONDecodeError) as exc:
+            except ValueError as exc:
                 raise JobsAPIResponseError("Adzuna returned invalid JSON.") from exc
             if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
                 raise JobsAPIResponseError("Adzuna response did not contain a results list.")
@@ -201,44 +187,13 @@ def normalize_posting(raw: dict[str, Any], country: str) -> JobPosting | None:
     if not isinstance(raw, dict):
         return None
     identifier = raw.get("id")
-    title = _text(raw.get("title"))
-    if identifier is None or title is None:
+    if identifier is None or not str(identifier).strip() or _text(raw.get("title")) is None:
         logger.warning("Skipping Adzuna result missing id or title")
         return None
-    def salary(field: str) -> float | None:
-        value = raw.get(field)
-        if value is None or value == "":
-            return None
-        try:
-            number = float(value)
-        except (TypeError, ValueError):
-            logger.warning("Ignoring invalid Adzuna salary field=%s id=%s", field, identifier)
-            return None
-        if not math.isfinite(number) or number <= 0:
-            logger.warning("Ignoring invalid Adzuna salary field=%s id=%s", field, identifier)
-            return None
-        return number
-
-    salary_min = salary("salary_min")
-    salary_max = salary("salary_max")
-    try:
-        posting = JobPosting(
-            id=str(identifier),
-            title=title,
-            company=_text(raw.get("company")),
-            location=_text(raw.get("location")),
-            created=_text(raw.get("created")),
-            salary_min=salary_min,
-            salary_max=salary_max,
-            contract_time=_text(raw.get("contract_time")) or _text(raw.get("contract_type")),
-            url=_text(raw.get("redirect_url")),
-            description_snippet=_text(raw.get("description")) or "",
-            country=country,
-        )
-        return normalize_job_posting(posting, country)
-    except (TypeError, ValueError) as exc:
-        logger.warning("Skipping invalid Adzuna result id=%s type=%s", identifier, type(exc).__name__)
-        return None
+    posting = normalize_job_posting(raw, country)
+    if posting is None:
+        logger.warning("Skipping invalid Adzuna result id=%s", identifier)
+    return posting
 
 
 def fetch_job_postings(
@@ -251,8 +206,10 @@ def fetch_job_postings(
 ) -> list[JobPosting]:
     """Fetch a bounded number of Adzuna pages and deduplicate by posting id."""
     settings = load_settings()
-    app_id, app_key = _credentials()
-    del app_id, app_key  # Validate early; request method reads credentials privately.
+    credentials = (
+        settings.adzuna_app_id.get_secret_value(),
+        settings.adzuna_app_key.get_secret_value(),
+    )
     if salary_min is not None and salary_max is not None and salary_min > salary_max:
         raise ValueError("salary_min cannot exceed salary_max")
     if start_page < 1:
@@ -277,6 +234,8 @@ def fetch_job_postings(
     # Fetch page one first so invalid credentials and empty searches do not
     # trigger a fan-out of requests that cannot produce useful results.
     first = _request_page(
+        settings=settings,
+        credentials=credentials,
         plan=plan,
         page=start_page,
         salary_min=salary_min,
@@ -295,6 +254,8 @@ def fetch_job_postings(
             futures = {
                 executor.submit(
                     _request_page,
+                    settings=settings,
+                    credentials=credentials,
                     plan=plan,
                     page=page,
                     salary_min=salary_min,
@@ -341,7 +302,6 @@ def search_adzuna_jobs(
     if not title.strip() or not location.strip() or len(country.strip()) != 2:
         return []
     plan = SearchPlan(
-        titles=[title],
         country=country,
         where=location,
         max_days_old=max_days_old or 30,
@@ -367,7 +327,6 @@ def run_tool_calls(
     llm: Any,
     prompt: str,
     *,
-    required: bool = True,
     target_count: int | None = None,
     event_callback: Callable[[dict[str, str]], None] | None = None,
     argument_overrides: dict[str, Any] | None = None,
@@ -392,8 +351,6 @@ def run_tool_calls(
                 "stage": "Gemini response",
                 "message": str(content)[:1200] if content else "No tool call was requested.",
             })
-        if required:
-            logger.info("Gemini did not request the Adzuna jobs tool")
         return []
     postings: dict[str, JobPosting] = {}
     if len(calls) > 1:

@@ -13,11 +13,21 @@ def fixture_extractor(batch):
     return SkillBatchResponse(results=[PostingSkills(posting_id=item.id, skills=[]) for item in batch])
 
 
+def invoke_with_plan_approval(graph, graph_input, config):
+    """Resume the expected pre-fetch plan pause in tests of later workflow steps."""
+    result = graph.invoke(graph_input, config)
+    if result.get("__interrupt__"):
+        payload = result["__interrupt__"][0].value
+        if payload.get("type") == "search_plan_approval":
+            result = graph.invoke(Command(resume={"action": "approve"}), config)
+    return result
+
+
 class WorkflowTests(unittest.TestCase):
     def test_broadening_uses_llm_proposal_and_widens_date_range(self):
         state = new_request_state(HiringRequest(role="Backend Engineer", location="Bangalore"))
         state["search_plan"] = SearchPlan(
-            titles=["Backend Engineer"], country="in", where="Bangalore",
+            country="in", where="Bangalore",
             max_days_old=30, target_count=25, query="Backend Engineer",
         )
 
@@ -47,7 +57,7 @@ class WorkflowTests(unittest.TestCase):
     def test_broadened_fetch_uses_tool_runner_then_fallback_tool_if_needed(self):
         state = new_request_state(HiringRequest(role="Backend Engineer", location="Bangalore"))
         state["search_plan"] = SearchPlan(
-            titles=["Backend Engineer"], country="in", where="Bangalore",
+            country="in", where="Bangalore",
             max_days_old=60, target_count=25, query="Backend Engineer",
             query_or="Back End Engineer | Backend Software Developer",
         )
@@ -81,7 +91,9 @@ class WorkflowTests(unittest.TestCase):
         graph = build_graph(jobs_fetcher=sample_jobs, skill_extractor=fixture_extractor)
         state = new_request_state(HiringRequest(role="Data Analyst", location="Bangalore"))
         state["search_min_postings"] = 1
-        result = graph.invoke(state, {"configurable": {"thread_id": "scenario-a-data-analyst"}})
+        result = invoke_with_plan_approval(
+            graph, state, {"configurable": {"thread_id": "scenario-a-data-analyst"}}
+        )
 
         self.assertNotIn("__interrupt__", result)
         self.assertEqual(result["search_plan"].query, "Data Analyst")
@@ -128,10 +140,12 @@ class WorkflowTests(unittest.TestCase):
         self.assertGreaterEqual(len(interrupt_payload["questions"]), 1)
         self.assertLessEqual(len(interrupt_payload["questions"]), 3)
 
-        resumed = graph.invoke(
+        paused_for_approval = graph.invoke(
             Command(resume={"answers": ["Backend Engineer", "Austin", "2-5 years"]}),
             config,
         )
+        self.assertEqual(paused_for_approval["__interrupt__"][0].value["type"], "search_plan_approval")
+        resumed = graph.invoke(Command(resume={"action": "approve"}), config)
         self.assertEqual(resumed["clarification_answers"], [
             "Backend Engineer", "Austin", "2-5 years"
         ])
@@ -150,7 +164,8 @@ class WorkflowTests(unittest.TestCase):
 
         graph = build_graph(jobs_fetcher=empty_fetcher, skill_extractor=fixture_extractor)
         config = {"configurable": {"thread_id": "retry-limit"}}
-        result = graph.invoke(
+        result = invoke_with_plan_approval(
+            graph,
             new_request_state(
                 HiringRequest(role="Backend Engineer", location="Bangalore"),
             ),
@@ -184,7 +199,9 @@ class WorkflowTests(unittest.TestCase):
         )
         state["search_min_postings"] = 3
         state["max_postings"] = 10
-        result = graph.invoke(state, {"configurable": {"thread_id": "broadened-success"}})
+        result = invoke_with_plan_approval(
+            graph, state, {"configurable": {"thread_id": "broadened-success"}}
+        )
 
         self.assertEqual(result["retry_counter"].search_broaden, 1)
         self.assertEqual(len(result["job_postings"]), 3)
@@ -202,7 +219,9 @@ class WorkflowTests(unittest.TestCase):
 
         graph = build_graph(jobs_fetcher=one_result, skill_extractor=fixture_extractor)
         state = new_request_state(HiringRequest(role="Backend Engineer", location="Bangalore"))
-        result = graph.invoke(state, {"configurable": {"thread_id": "dedupe-search"}})
+        result = invoke_with_plan_approval(
+            graph, state, {"configurable": {"thread_id": "dedupe-search"}}
+        )
         self.assertEqual(len(fetch_calls), 3)
         self.assertEqual(len(result["search_history"]), 3)
 
@@ -230,7 +249,9 @@ class WorkflowTests(unittest.TestCase):
         graph = build_graph(jobs_fetcher=sample_jobs, skill_extractor=extractor)
         state = new_request_state(HiringRequest(role="Backend Engineer", location="Bangalore"))
         state["search_min_postings"] = 1
-        result = graph.invoke(state, {"configurable": {"thread_id": "report-output"}})
+        result = invoke_with_plan_approval(
+            graph, state, {"configurable": {"thread_id": "report-output"}}
+        )
         parsed = json.loads(result["report_json"])
         self.assertEqual(parsed["hiring_outlook"], "Competitive")
         self.assertEqual(parsed["recommendations"]["top_skills"][0], "PostgreSQL")
@@ -244,7 +265,9 @@ class WorkflowTests(unittest.TestCase):
 
         graph = build_graph(jobs_fetcher=failed_fetcher, skill_extractor=fixture_extractor)
         state = new_request_state(HiringRequest(role="Data Analyst", location="Bangalore"))
-        output = graph.invoke(state, {"configurable": {"thread_id": "api-error"}})
+        output = invoke_with_plan_approval(
+            graph, state, {"configurable": {"thread_id": "api-error"}}
+        )
         self.assertEqual(output["job_postings"], [])
         self.assertEqual(output["analysis"].demand.relevant_postings, 0)
         self.assertEqual(output["report"].run_notes.postings_analysed, 0)

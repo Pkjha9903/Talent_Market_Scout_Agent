@@ -19,7 +19,7 @@ MEDIUM_MODEL = "gemini-3.8-flash"
 ModelLevel = Literal["low", "medium", "high"]
 
 
-def get_llm(level: ModelLevel = "medium") -> ChatGoogleGenerativeAI:
+def get_llm(level: ModelLevel = "medium", *, max_retries: int = 2) -> ChatGoogleGenerativeAI:
     """Create a Gemini chat model for ``low`` or ``medium`` work.
 
     ``high`` is an alias for ``medium`` to make the factory convenient for
@@ -45,7 +45,7 @@ def get_llm(level: ModelLevel = "medium") -> ChatGoogleGenerativeAI:
         model=model,
         google_api_key=api_key,
         temperature=0,
-        max_retries=2,
+        max_retries=max_retries,
     )
 
 
@@ -55,8 +55,8 @@ def get_low_level_llm() -> ChatGoogleGenerativeAI:
 
 
 def get_medium_level_llm() -> ChatGoogleGenerativeAI:
-    """Return Gemini Flash for scout analysis and report generation."""
-    return get_llm("medium")
+    """Return Gemini Flash; batch callers own their explicit retry policy."""
+    return get_llm("medium", max_retries=0)
 
 
 # Convenient semantic alias for report-writing call sites.

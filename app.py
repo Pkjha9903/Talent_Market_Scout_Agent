@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import re
 import uuid
 from typing import Any
 
@@ -11,6 +13,7 @@ from langgraph.types import Command
 from graph.workflow import build_graph, new_request_state
 from models import HiringRequest
 
+logger = logging.getLogger(__name__)
 
 @st.cache_resource(show_spinner=False)
 def get_graph():
@@ -33,33 +36,130 @@ def _show_chat_history() -> None:
             st.markdown(message["content"])
 
 
-def _accept_output(output: dict[str, Any], thread_id: str) -> None:
+def _start_new_conversation() -> None:
+    st.session_state.scout_pending_thread = None
+    st.session_state.scout_pending_type = None
+    st.session_state.scout_pending_plan = None
+    st.session_state.scout_pending_questions = []
+    st.session_state.scout_result = None
+    st.session_state.scout_error = None
+    st.session_state.scout_backend_logs = []
+    st.session_state.scout_conversation_id = str(uuid.uuid4())
+    st.session_state.scout_active_query = ""
+    st.session_state.scout_chat_messages = []
+
+
+def _parse_hiring_request(message: str) -> tuple[str, str] | None:
+    """Accept 'Role, Location' or 'Role in Location' chat input."""
+    text = message.strip()
+    if "," in text:
+        role, location = text.split(",", 1)
+    else:
+        match = re.search(r"\s+in\s+", text, flags=re.IGNORECASE)
+        if not match:
+            return None
+        role, location = text[:match.start()], text[match.end():]
+    role, location = role.strip(), location.strip()
+    return (role, location) if role and location else None
+
+
+def _save_recent_result(query: str, result: dict[str, Any]) -> None:
+    recents = st.session_state.setdefault("scout_recent_runs", [])
+    recents[:] = [item for item in recents if item["query"] != query]
+    recents.insert(0, {"id": str(uuid.uuid4()), "query": query, "result": result})
+    del recents[5:]
+
+
+def _run_graph_with_progress(
+    graph: Any,
+    graph_input: Any,
+    config: dict[str, Any],
+    status: Any,
+) -> dict[str, Any]:
+    """Stream completed graph stages into the active Streamlit status panel."""
+    interrupts: tuple[Any, ...] = ()
+    for mode, event in graph.stream(
+        graph_input, config, stream_mode=["updates", "custom"]
+    ):
+        if mode == "custom":
+            status.write(event.get("message", "Working…"))
+            continue
+        if "__interrupt__" in event:
+            interrupts = event["__interrupt__"]
+            payload = interrupts[0].value if interrupts else {}
+            status.write(
+                "Waiting for you to review the search plan."
+                if payload.get("type") == "search_plan_approval"
+                else "Waiting for your clarification."
+            )
+        elif "plan_search" in event:
+            status.write("Search plan ready. Pausing for your approval before fetching...")
+        elif "fetch_jobs" in event:
+            status.write("Adzuna results received. Filtering and removing duplicates...")
+        elif "check_postings" in event:
+            decision = event["check_postings"]
+            if decision.get("enough_postings"):
+                status.write("Posting target met. Analyzing the market...")
+            elif decision.get("broaden_pending"):
+                status.write("Too few relevant postings. Broadening the search...")
+            else:
+                status.write("Analyzing the available postings...")
+        elif "broaden_search" in event:
+            status.write("Search broadened. Fetching additional postings...")
+        elif "analyze_market" in event:
+            status.write("Market analysis finished. Preparing the brief...")
+        elif "generate_report" in event:
+            status.write("JSON and Markdown reports generated.")
+
+    result = dict(graph.get_state(config).values)
+    if interrupts:
+        result["__interrupt__"] = interrupts
+    return result
+
+
+def _accept_output(output: dict[str, Any], thread_id: str, query: str = "") -> None:
     if output.get("backend_logs") is not None:
         st.session_state.scout_backend_logs = output["backend_logs"]
+    st.session_state.scout_error = None
     interrupts = output.get("__interrupt__") or []
     if interrupts:
         payload = interrupts[0].value
         st.session_state.scout_pending_thread = thread_id
+        pending_type = payload.get("type", "clarification")
+        st.session_state.scout_pending_type = pending_type
+        st.session_state.scout_pending_plan = payload if pending_type == "search_plan_approval" else None
         st.session_state.scout_pending_questions = payload.get("questions", [])
         st.session_state.scout_result = None
-        st.session_state.scout_error = None
-        question_text = "I need a little more detail before searching:\n\n" + "\n".join(
-            f"{index}. {question}"
-            for index, question in enumerate(st.session_state.scout_pending_questions, start=1)
-        )
+        if pending_type == "search_plan_approval":
+            plan = payload["plan"]
+            question_text = (
+                "The search plan is ready. Please review it below and approve it or make edits "
+                "before I fetch postings.\n\n"
+                f"**{plan['query']}** in **{plan['where']}** · last {plan['max_days_old']} days · "
+                f"target {plan['target_count']} postings."
+            )
+        else:
+            question_text = "I need a little more detail before searching:\n\n" + "\n".join(
+                f"{index}. {question}"
+                for index, question in enumerate(st.session_state.scout_pending_questions, start=1)
+            )
         _append_chat_message("assistant", question_text)
         return
 
     st.session_state.scout_pending_thread = None
+    st.session_state.scout_pending_type = None
+    st.session_state.scout_pending_plan = None
     st.session_state.scout_pending_questions = []
     st.session_state.scout_result = output
-    st.session_state.scout_error = None
+    query = query or st.session_state.get("scout_active_query", "")
     report = output.get("report")
     if report is not None:
         _append_chat_message(
             "assistant",
             f"The market brief for **{report.recommendations.job_title}** is ready. Review the report below.",
         )
+        if query:
+            _save_recent_result(query, output)
 
 
 def _show_backend_logs() -> None:
@@ -121,7 +221,7 @@ def _show_report(result: dict[str, Any]) -> None:
         st.dataframe(
             [{"Posting month": row.month, "Postings": row.posting_count} for row in demand.date_distribution],
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
         )
     else:
         st.caption("No parseable posting dates were returned.")
@@ -131,7 +231,7 @@ def _show_report(result: dict[str, Any]) -> None:
         st.dataframe(
             [{"Employer": item.name, "Relevant postings": item.posting_count} for item in demand.top_employers],
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
         )
     else:
         st.caption("Employer names were not available in the collected postings.")
@@ -146,7 +246,7 @@ def _show_report(result: dict[str, Any]) -> None:
         st.dataframe(
             salary_rows,
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
         )
     else:
         st.caption("No postings disclosed salary.")
@@ -159,7 +259,7 @@ def _show_report(result: dict[str, Any]) -> None:
                 for item in analysis.skills[:10]
             ],
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
         )
     else:
         st.caption("No skills could be identified from the collected descriptions.")
@@ -181,14 +281,14 @@ def _show_report(result: dict[str, Any]) -> None:
         data=result.get("report_json", report.model_dump_json(indent=2)),
         file_name="talent_market_brief.json",
         mime="application/json",
-        use_container_width=True,
+        width="stretch",
     )
     col_markdown.download_button(
         "Download Markdown report",
         data=result.get("report_markdown", ""),
         file_name="talent_market_brief.md",
         mime="text/markdown",
-        use_container_width=True,
+        width="stretch",
     )
 
     with st.expander("Run notes"):
@@ -201,29 +301,203 @@ def _show_report(result: dict[str, Any]) -> None:
             st.warning("One or more steps were incomplete. The downloadable report includes details.")
 
 
+def _run_request(query: str, preferences: dict[str, str] | None = None) -> None:
+    parsed = _parse_hiring_request(query)
+    if parsed is None:
+        st.session_state.scout_error = "Enter a role and location, for example: Data Analyst, Bangalore."
+        return
+
+    role, location = parsed
+    preferences = preferences or {}
+    experience = preferences.get("experience", st.session_state.get("scout_experience", "")).strip()
+    work_mode = preferences.get("work_mode", st.session_state.get("scout_work_mode", "Unspecified"))
+    currency = preferences.get("currency", st.session_state.get("scout_currency", "")).strip()
+    mode_value = None if work_mode == "Unspecified" else work_mode.lower()
+    request_text = ", ".join(
+        value for value in [role, location, experience, work_mode, currency]
+        if value and value != "Unspecified"
+    )
+    _append_chat_message("user", request_text)
+    st.session_state.scout_error = None
+    st.session_state.scout_result = None
+    st.session_state.scout_backend_logs = []
+    thread_id = str(uuid.uuid4())
+    st.session_state.scout_conversation_id = thread_id
+    st.session_state.scout_active_query = request_text
+
+    try:
+        request = HiringRequest(
+            role=role,
+            location=location,
+            experience_level=experience or None,
+            work_mode=mode_value,
+            currency=currency or None,
+            raw_text=request_text,
+        )
+        with st.status("Starting the market search…", expanded=True) as status:
+            output = _run_graph_with_progress(
+                get_graph(), new_request_state(request), _config(thread_id), status
+            )
+            status.update(
+                label="Waiting for your input" if output.get("__interrupt__") else "Search complete",
+                state="complete",
+            )
+        _accept_output(output, thread_id, request_text)
+    except Exception:
+        # Keep implementation details out of the UI; details remain in the terminal log.
+        logger.exception("Talent market search failed")
+        st.session_state.scout_error = (
+            "The search could not complete. Check the Gemini and Adzuna configuration, then try again."
+        )
+        _append_chat_message("assistant", st.session_state.scout_error)
+
+
+def _restore_recent(index: int) -> None:
+    recent = st.session_state.scout_recent_runs[index]
+    st.session_state.scout_result = recent["result"]
+    st.session_state.scout_active_query = recent["query"]
+    st.session_state.scout_pending_thread = None
+    st.session_state.scout_pending_type = None
+    st.session_state.scout_pending_plan = None
+    st.session_state.scout_pending_questions = []
+    st.session_state.scout_chat_messages = [
+        {"role": "user", "content": recent["query"]},
+        {"role": "assistant", "content": "The saved market brief is ready below."},
+    ]
+
+
+def _show_plan_approval(thread_id: str) -> None:
+    payload = st.session_state.scout_pending_plan or {}
+    plan = payload.get("plan", {})
+    request = payload.get("request", {})
+    with st.chat_message("assistant"):
+        st.write("Review the exact search that will be sent to Adzuna. You can update the request before any postings are fetched.")
+        with st.form(f"search_plan_approval_{thread_id}"):
+            role = st.text_input("Job role", value=request.get("role", plan.get("query", "")))
+            location = st.text_input("Location", value=request.get("location", plan.get("where", "")))
+            country_options = {
+                "United States": "us", "India": "in", "United Kingdom": "gb",
+                "Canada": "ca", "Australia": "au", "Singapore": "sg",
+                "Germany": "de", "France": "fr", "Netherlands": "nl",
+                "New Zealand": "nz", "South Africa": "za", "Brazil": "br",
+            }
+            country_labels = list(country_options)
+            current_country = next(
+                (label for label, code in country_options.items() if code == plan.get("country")),
+                "United States",
+            )
+            country = st.selectbox(
+                "Adzuna country", country_labels,
+                index=country_labels.index(current_country),
+            )
+            experience = st.text_input("Experience level", value=request.get("experience_level", ""))
+            work_modes = ["Unspecified", "On-site", "Hybrid", "Remote"]
+            current_mode = (request.get("work_mode") or "").lower()
+            mode_labels = {"on-site": "On-site", "hybrid": "Hybrid", "remote": "Remote"}
+            mode = st.selectbox(
+                "Work mode", work_modes,
+                index=work_modes.index(mode_labels.get(current_mode, "Unspecified")),
+            )
+            currency = st.text_input("Salary currency", value=request.get("currency", ""))
+            title_values = [plan.get("query", "")]
+            if plan.get("query_or"):
+                title_values.extend(part.strip() for part in plan["query_or"].split(" | "))
+            titles = st.text_input("Search title variations (comma separated)", value=", ".join(title_values))
+            recency = st.number_input("Posting recency window (days)", min_value=1, max_value=90, value=int(plan.get("max_days_old", 30)))
+            target = st.number_input("Target postings", min_value=1, max_value=500, value=int(plan.get("target_count", 25)))
+            approve = st.form_submit_button("Approve plan and fetch", type="primary")
+            edit = st.form_submit_button("Save edits and fetch")
+
+    if approve or edit:
+        changes = {
+            "action": "edit" if edit else "approve",
+            "role": role,
+            "location": location,
+            "country": country_options[country],
+            "experience_level": experience,
+            "work_mode": "" if mode == "Unspecified" else mode.lower(),
+            "currency": currency,
+            "titles": titles,
+            "max_days_old": int(recency),
+            "target_count": int(target),
+        }
+        _append_chat_message(
+            "user",
+            "Approved the search plan." if approve else f"Updated the search plan for **{role}** in **{location}**.",
+        )
+        try:
+            prior_logs = st.session_state.get("scout_backend_logs", [])
+            with st.status("Resuming the approved search…", expanded=True) as status:
+                output = _run_graph_with_progress(
+                    get_graph(), Command(resume=changes), _config(thread_id), status
+                )
+                if output.get("backend_logs") is None:
+                    output["backend_logs"] = prior_logs
+                status.update(
+                    label="Waiting for your input" if output.get("__interrupt__") else "Search complete",
+                    state="complete",
+                )
+            _accept_output(output, thread_id)
+            st.rerun()
+        except Exception:
+            logger.exception("Search plan approval failed")
+            st.session_state.scout_error = "The search plan could not continue. Review the details or start a new search."
+            st.rerun()
+
+
 def main() -> None:
     st.set_page_config(page_title="Talent Market Scout", page_icon="📊", layout="wide")
-    st.title("Talent Market Scout")
-    st.caption("Evidence-backed hiring market research, with a human clarification step when needed.")
+    st.markdown(
+        """<style>
+        [data-testid="stSidebar"] {background:#111111;}
+        .scout-brand {font-size:1.15rem;font-weight:650;padding:.2rem 0 1rem;}
+        .scout-home {height:28vh;display:flex;align-items:center;justify-content:center;
+                     font-size:2rem;font-weight:500;color:#e8e8e8;}
+        </style>""",
+        unsafe_allow_html=True,
+    )
 
-    if "scout_pending_thread" not in st.session_state:
-        st.session_state.scout_pending_thread = None
-        st.session_state.scout_pending_questions = []
-        st.session_state.scout_result = None
-        st.session_state.scout_error = None
-        st.session_state.scout_backend_logs = []
     if "scout_chat_messages" not in st.session_state:
-        st.session_state.scout_chat_messages = [{
-            "role": "assistant",
-            "content": "Tell me what role and location you want to research. Use the fields below to include optional details.",
-        }]
+        _start_new_conversation()
+    for key, default in {
+        "scout_pending_thread": None,
+        "scout_pending_type": None,
+        "scout_pending_plan": None,
+        "scout_pending_questions": [],
+        "scout_result": None,
+        "scout_error": None,
+        "scout_backend_logs": [],
+    }.items():
+        st.session_state.setdefault(key, default)
     if "scout_conversation_id" not in st.session_state:
         st.session_state.scout_conversation_id = str(uuid.uuid4())
+
+    with st.sidebar:
+        st.markdown('<div class="scout-brand">📊 Talent Market Scout</div>', unsafe_allow_html=True)
+        if st.button("＋  New search", type="primary", width="stretch"):
+            _start_new_conversation()
+            st.rerun()
+        st.markdown("**Preferences**")
+        st.text_input("Experience level", placeholder="e.g. 2–5 years", key="scout_experience")
+        st.selectbox("Work mode", ["Unspecified", "On-site", "Hybrid", "Remote"], key="scout_work_mode")
+        st.text_input("Salary currency", placeholder="e.g. INR", key="scout_currency")
+        st.divider()
+        st.caption("Recents")
+        recents = st.session_state.setdefault("scout_recent_runs", [])
+        if not recents:
+            st.caption("Completed searches will appear here.")
+        for index, recent in enumerate(recents):
+            if st.button(recent["query"], key=f"recent_{recent['id']}", width="stretch"):
+                _restore_recent(index)
+                st.rerun()
 
     _show_chat_history()
 
     if st.session_state.scout_pending_thread:
         _show_backend_logs()
+        if st.session_state.get("scout_pending_type") == "search_plan_approval":
+            _show_plan_approval(st.session_state.scout_pending_thread)
+            return
         with st.chat_message("assistant"):
             st.write("Answer the clarification questions to continue this same search.")
             answers: list[str] = []
@@ -242,15 +516,15 @@ def main() -> None:
             _append_chat_message("user", answer_text or "Continue with the current details.")
             try:
                 prior_logs = st.session_state.get("scout_backend_logs", [])
-                with st.status("Resuming the saved search…", expanded=False) as status:
-                    output = get_graph().invoke(
-                        Command(resume={"answers": answers}),
-                        _config(thread_id),
+                with st.status("Resuming the saved search…", expanded=True) as status:
+                    output = _run_graph_with_progress(
+                        get_graph(), Command(resume={"answers": answers}),
+                        _config(thread_id), status,
                     )
                     if output.get("backend_logs") is None:
                         output["backend_logs"] = prior_logs
                     status.update(
-                        label="Search paused for another clarification" if output.get("__interrupt__") else "Search complete",
+                    label="Waiting for your input" if output.get("__interrupt__") else "Search complete",
                         state="complete",
                     )
                 _accept_output(output, thread_id)
@@ -261,6 +535,8 @@ def main() -> None:
                 )
                 _append_chat_message("assistant", st.session_state.scout_error)
                 st.session_state.scout_pending_thread = None
+                st.session_state.scout_pending_type = None
+                st.session_state.scout_pending_plan = None
                 st.session_state.scout_pending_questions = []
                 st.rerun()
         return
@@ -269,67 +545,28 @@ def main() -> None:
         _show_backend_logs()
         st.divider()
         _show_report(st.session_state.scout_result)
-        if st.button("Start a new conversation", type="secondary"):
-            st.session_state.scout_pending_thread = None
-            st.session_state.scout_pending_questions = []
-            st.session_state.scout_result = None
-            st.session_state.scout_error = None
-            st.session_state.scout_backend_logs = []
-            st.session_state.scout_conversation_id = str(uuid.uuid4())
-            st.session_state.scout_chat_messages = [{
-                "role": "assistant",
-                "content": "Tell me what role and location you want to research. Use the fields below to include optional details.",
-            }]
-            st.rerun()
-        return
-
-    with st.chat_message("assistant"):
-        st.write("What role and location should I research?")
-        conversation_id = st.session_state.scout_conversation_id
-        with st.form(f"hiring_request_form_{conversation_id}"):
-            role = st.text_input("Job role", placeholder="Backend Engineer", key=f"role_{conversation_id}")
-            location = st.text_input("Location", placeholder="Bangalore", key=f"location_{conversation_id}")
-            experience_level = st.text_input("Experience level", placeholder="2–5 years", key=f"experience_{conversation_id}")
-            work_mode = st.selectbox("Work mode", ["Unspecified", "On-site", "Hybrid", "Remote"], key=f"work_mode_{conversation_id}")
-            currency = st.text_input("Salary currency (optional)", placeholder="INR", key=f"currency_{conversation_id}")
-            submitted = st.form_submit_button("Send request", type="primary", use_container_width=True)
-
-    if submitted:
-        if not role.strip() or not location.strip():
-            st.error("Enter both a job role and a location to start the search.")
-        else:
-            st.session_state.scout_result = None
-            st.session_state.scout_error = None
-            st.session_state.scout_backend_logs = []
-            request_text = ", ".join(
-                value for value in [role.strip(), location.strip(), experience_level.strip(), work_mode, currency.strip()]
-                if value and value != "Unspecified"
-            )
-            _append_chat_message("user", request_text)
-            mode_value = None if work_mode == "Unspecified" else work_mode.lower()
-            try:
-                request = HiringRequest(
-                    role=role,
-                    location=location,
-                    experience_level=experience_level or None,
-                    work_mode=mode_value,
-                    currency=currency or None,
-                    raw_text=request_text,
+    else:
+        if not st.session_state.scout_chat_messages:
+            st.markdown('<div class="scout-home">Where should we begin?</div>', unsafe_allow_html=True)
+        with st.form(f"hiring_request_form_{st.session_state.scout_conversation_id}"):
+            role = st.text_input("Job role", placeholder="Backend Engineer")
+            location = st.text_input("Location", placeholder="Bangalore")
+            experience = st.text_input("Experience level", placeholder="2–5 years")
+            work_mode = st.selectbox("Work mode", ["Unspecified", "On-site", "Hybrid", "Remote"])
+            currency = st.text_input("Salary currency (optional)", placeholder="INR")
+            submitted = st.form_submit_button("Start market research", type="primary", width="stretch")
+        if submitted:
+            if not role.strip() or not location.strip():
+                st.error("Enter both a job role and a location to start the search.")
+            else:
+                _run_request(
+                    f"{role.strip()}, {location.strip()}",
+                    preferences={
+                        "experience": experience,
+                        "work_mode": work_mode,
+                        "currency": currency,
+                    },
                 )
-                thread_id = str(uuid.uuid4())
-                with st.status("Starting the market search…", expanded=False) as status:
-                    output = get_graph().invoke(
-                        new_request_state(request),
-                        _config(thread_id),
-                    )
-                    status.update(label="Search paused for clarification" if output.get("__interrupt__") else "Search complete", state="complete")
-                _accept_output(output, thread_id)
-                st.rerun()
-            except Exception:
-                st.session_state.scout_error = (
-                    "The search could not start. Confirm the Gemini and Adzuna credentials and installed dependencies."
-                )
-                _append_chat_message("assistant", st.session_state.scout_error)
                 st.rerun()
 
     if st.session_state.scout_error:

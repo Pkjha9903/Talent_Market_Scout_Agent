@@ -45,8 +45,9 @@ class Settings(BaseModel):
 
     llm_batch_size: int = Field(default=25, ge=1, le=200)
     llm_token_budget: int = Field(default=8000, ge=1000, le=100000)
-    llm_max_concurrency: int = Field(default=2, ge=1)
-    llm_max_retries: int = Field(default=2, ge=0)
+    llm_max_concurrency: int = Field(default=1, ge=1)
+    llm_max_retries: int = Field(default=1, ge=0)
+    llm_retry_backoff_seconds: float = Field(default=1, ge=0)
     llm_description_chars: int = Field(default=400, ge=80)
 
     def public_summary(self) -> dict[str, str | int | float]:
@@ -68,6 +69,7 @@ class Settings(BaseModel):
             "llm_token_budget": self.llm_token_budget,
             "llm_max_concurrency": self.llm_max_concurrency,
             "llm_max_retries": self.llm_max_retries,
+            "llm_retry_backoff_seconds": self.llm_retry_backoff_seconds,
             "llm_description_chars": self.llm_description_chars,
         }
 
@@ -113,8 +115,11 @@ def load_settings() -> Settings:
         search_broaden_max=_optional_int("SEARCH_BROADEN_MAX", 2, minimum=0, maximum=2),
         llm_batch_size=_optional_int("LLM_BATCH_SIZE", 25, minimum=1, maximum=200),
         llm_token_budget=_optional_int("LLM_TOKEN_BUDGET", 8000, minimum=1000, maximum=100000),
-        llm_max_concurrency=_optional_int("LLM_MAX_CONCURRENCY", 2, minimum=1),
-        llm_max_retries=_optional_int("LLM_MAX_RETRIES", 2, minimum=0),
+        llm_max_concurrency=_optional_int("LLM_MAX_CONCURRENCY", 1, minimum=1),
+        llm_max_retries=_optional_int("LLM_MAX_RETRIES", 1, minimum=0),
+        llm_retry_backoff_seconds=_optional_float(
+            "LLM_RETRY_BACKOFF_SECONDS", 1, minimum=0
+        ),
         llm_description_chars=_optional_int("LLM_DESCRIPTION_CHARS", 400, minimum=80),
     )
     if settings.search_min_postings > settings.search_target_postings:
