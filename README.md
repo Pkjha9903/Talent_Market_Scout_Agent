@@ -16,39 +16,7 @@ The hiring outlook is a directional interpretation of employer-side vacancy data
 
 ## Architecture
 
-```text
-START
-  |
-intake_request
-  |
-validate_request
-  |-- clear -------------------------------> plan_search
-  `-- ambiguous role or location --> clarify_request
-                                      | (interrupt; resume same thread_id)
-                                      `----------------> plan_search
-                                                           |
-                                                   approve_search_plan
-                                      (interrupt; user can approve or edit)
-                                                           |
-                                                       fetch_jobs
-                                                           |
-                                                      check_postings
-                     +-------------------------------------+----------------------+
-                     |                                     |                      |
-       enough relevant unique                 too few; retries remain    retry limit reached
-                     |                         and fetch succeeded       or fetch failed
-                     |                                     |                      |
-                     |                              broaden_search               |
-                     |                                     |                      |
-                     |                                     `----> fetch_jobs      |
-                     +--------------------------+-------------------------------+
-                                                |
-                                          analyze_market
-                                                |
-                                          generate_report
-                                                |
-                                      END (JSON + Markdown)
-```
+![Talent Market Scout workflow architecture](assets/workflow_architecture.png)
 
 `app.py` is the Streamlit frontend and invokes the graph in the same Python process; there is no separate backend server. `graph/workflow.py` constructs the `StateGraph`. Nodes return partial state updates, and conditional edges make the clarification and insufficient-postings decisions explicit. `graph/state.py` defines the typed state, while Pydantic models in `models.py` validate requests, postings, analysis, and the final brief.
 
