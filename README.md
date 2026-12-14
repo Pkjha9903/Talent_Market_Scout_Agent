@@ -25,6 +25,17 @@ The hiring outlook is a directional interpretation of employer-side vacancy data
 1. **Intake and validation:** `intake_request` copies the submitted fields into typed graph state. `validate_request` checks whether the role and location are specific enough. The current check is a lightweight heuristic, not an LLM classification.
 2. **Clarification:** An unclear request enters `clarify_request`. It prepares up to three targeted questions and calls LangGraph `interrupt()`. The UI displays the questions and resumes with `Command(resume=...)`, using the original `thread_id`; the answers and resulting assumptions are stored in state. Clear requests skip this pause.
 3. **Plan approval:** `plan_search` creates a typed plan containing the role query, location, country, recency window, and target count. `approve_search_plan` then pauses with `interrupt()` before the first API call. The user can approve the plan as-is or edit the role, location, experience, work mode, currency, title variants, recency window, and target count. Edits are validated and recorded in run assumptions. The same checkpoint thread resumes and only then proceeds to retrieval.
+
+The Streamlit plan-review pause and editable fields look like this:
+
+<p align="center">
+  <img src="assets/streamlit-plan-review.png" alt="Streamlit search plan approval step" width="900">
+</p>
+
+<p align="center">
+  <img src="assets/streamlit-plan-form.png" alt="Editable search plan fields before fetching" width="760">
+</p>
+
 4. **Retrieval:** The bound Gemini model can call the LangChain `@tool` `search_adzuna_jobs`; validated tool arguments are passed to the Adzuna client. The response is normalized, deduplicated, and deterministically filtered for role and location relevance before being stored.
 5. **Posting check and broadening:** `check_postings` counts relevant unique results against the configured minimum. If the count is low and no fetch error occurred, `broaden_search` asks the low-level Gemini model for title variants and a wider date range. The graph tries at most two broadened searches. If the model proposal fails, deterministic title variants are used. Once the retry limit is reached, or fetching fails, analysis continues with the available postings and the report records the limitation. API pagination and HTTP retries have separate limits from graph-level search broadening.
 6. **Analysis:** Python calculates demand, dates, employers, salary statistics, and skill frequencies. Gemini extracts skills from bounded batches; each response is validated with Pydantic. Failed batches are retried independently and use a deterministic dictionary fallback, with incomplete analysis recorded in the run notes.
@@ -63,7 +74,7 @@ The graph uses LangGraph `MemorySaver`. Streamlit assigns a unique `thread_id` p
 ### Skills and batching
 
 - Gemini extracts technical and relevant professional skills from job titles and descriptions. Python normalizes common aliases (for example, Postgres/PostgreSQL) and counts each skill at most once per posting.
-- Batch size, estimated token budget, description length, concurrency, and retry count are configurable. The default batch size is 25 postings. Batches are constrained by both posting count and estimated prompt tokens; successful batches are not rerun when another batch fails.
+- Batch size, estimated token budget, description length, concurrency, and retry count are configurable. The default batch size is 25 postings. Batches are constrained by both posting count and estimated prompt tokens, then executed with Python's bounded `concurrent.futures.ThreadPoolExecutor` (default concurrency: 1); successful batches are not rerun when another batch fails. This implementation does not use LangGraph's `Send` API.
 - Final frequencies are calculated from posting-level results across the full deduplicated dataset, not by averaging batch percentages.
 
 ### Confidence and hiring outlook
@@ -77,6 +88,22 @@ The report assigns exactly one hiring outlook. The deterministic rule uses posti
 - All other or insufficient evidence is classified as **Competitive**.
 
 These are transparent employer-demand heuristics. Vacancy data alone cannot measure talent supply, candidate availability, actual hiring difficulty, or time-to-fill; the report states this limitation.
+
+Confidence tags and their supporting evidence are included in the downloadable JSON and Markdown reports. The Streamlit view focuses on the readable market sections; download either report to inspect each insight's confidence level, support count, justification, and posting references.
+
+Example report screens from a project run:
+
+<p align="center">
+  <img src="assets/streamlit-market-overview.png" alt="Market overview, demand, and top hiring employers in Streamlit" width="1000">
+</p>
+
+<p align="center">
+  <img src="assets/streamlit-salary-skills.png" alt="Salary postings and most demanded skills in Streamlit" width="1000">
+</p>
+
+<p align="center">
+  <img src="assets/streamlit-outlook-downloads.png" alt="Hiring outlook, recommendations, and report download buttons" width="1000">
+</p>
 
 ## Project structure
 
@@ -154,9 +181,15 @@ All settings have defaults and bounded values in `config.py`; change them in `.e
 streamlit run app.py
 ```
 
-Open the local URL printed by Streamlit. Enter a role and location in the chat composer (for example, `Data Analyst, Bangalore`); optional experience, work mode, and currency are in the sidebar. While the graph runs, the expanded status panel streams completed workflow stages and skill-batch progress so the interface shows what the agent is doing. If the request is ambiguous, answer the clarification questions and continue the same run. Once complete, inspect the report sections and download its JSON or Markdown output. The workflow streams progress rather than partial JSON tokens because the final report is schema-validated after analysis completes.
+Open the local URL printed by Streamlit. Enter the role, location, experience, work mode, and salary currency in the request form. While the graph runs, the expanded status panel streams completed workflow stages and skill-batch progress so the interface shows what the agent is doing. If the request is ambiguous, answer the clarification questions and review the search plan before fetching begins. Once complete, inspect the report sections and download its JSON or Markdown output. The workflow streams progress rather than partial JSON tokens because the final report is schema-validated after analysis completes.
 
-The **Backend execution logs** expander shows graph stages, tool-call arguments, a compact sample of returned postings, posting checks, and analysis/report status. The terminal running Streamlit also displays backend logger output. There is no separate backend command or server. To check configuration without opening the UI:
+The **Backend execution logs** expander shows graph stages, tool-call arguments, a compact sample of returned postings, posting checks, and analysis/report status:
+
+<p align="center">
+  <img src="assets/streamlit-backend-logs.png" alt="Streamlit backend execution log stages" width="900">
+</p>
+
+The terminal running Streamlit also displays backend logger output. There is no separate backend command or server. To check configuration without opening the UI:
 
 ```powershell
 python main.py
@@ -187,15 +220,11 @@ python samples/generate_samples.py
 
 ## Known limitations
 
-- The clear-request and country-selection checks are lightweight heuristics. The current country mapping treats India city hints as India and otherwise defaults to the United States; add or refine country/location mapping for other markets before relying on them.
-- Adzuna coverage, dates, employer names, and salary disclosure vary by query and country; results are a snapshot, not a complete census.
-- Adzuna may return salary amounts without a salary period. Those amounts are not annualized when their period is unknown.
-- No currency conversion is performed.
-- Deterministic role and location relevance screening can exclude unusual but valid title/location variants.
-- Skill extraction depends on model output and may be incomplete after retries; deterministic fallback and run notes expose that condition.
-- Hiring outlook is an employer-demand heuristic and cannot determine candidate supply or actual time-to-fill.
-- `MemorySaver` loses checkpointed conversations when the Streamlit process stops.
-- A passing offline test suite does not guarantee live Gemini or Adzuna availability.
+- Adzuna coverage and salary disclosure vary by market. When salary data is missing or unusable, the report marks it unavailable; currencies are not converted.
+- Country selection and role/location relevance use heuristics, so unusual locations or job-title variants may need review.
+- Skill analysis can be partial if Gemini calls fail; the app uses a deterministic fallback and records the limitation.
+- Hiring outlook reflects employer-side posting signals, not candidate supply or time-to-fill.
+- `MemorySaver` is process-local, so a server restart clears paused runs. A deployed version should use a persistent LangGraph checkpointer such as SQLite or Postgres.
 
 ## Assessment scope
 
